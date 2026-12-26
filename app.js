@@ -1,13 +1,19 @@
 import {connect as connectMqtt} from './link.js?v=6';
-import {connectHttp} from './http-link.js?v=7';
-import {create,pairNo,titles} from './engine.js?v=6';
+import {connectHttp} from './http-link.js?v=8';
+import {create,pairNo,catId,titles} from './engine.js?v=6';
 import {html,btn,list} from './view.js?v=6';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
 const relayParam=new URLSearchParams(location.search).get('relay');
 const relay=/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
-const connect=opts=>relay?connectHttp({...opts,relay}):connectMqtt(opts);
-const pageUrl=()=>location.origin+location.pathname+'?v=7'+(relay?'&relay='+encodeURIComponent(relay):'');
+function connect(opts){
+ if(!relay)return connectMqtt(opts);
+ const ready=[false,false];let linked=false;
+ const report=i=>up=>{ready[i]=up;const next=ready.some(Boolean);if(next!==linked){linked=next;opts.onStatus(next)}};
+ const routes=[connectHttp({...opts,relay,onStatus:report(0)}),connectMqtt({...opts,onStatus:report(1)})];
+ return {broadcast(obj){for(const route of routes)route.broadcast(obj)},close(){for(const route of routes)route.close()}};
+}
+const pageUrl=()=>location.origin+location.pathname+'?v=8'+(relay?'&relay='+encodeURIComponent(relay):'');
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -31,18 +37,34 @@ function splash(error){
   location.replace(location.pathname+'#'+frag);location.reload();
  }
 }
-async function load(){
- const raw=await fetch('./pack.bin');
+let assetKey;const assets=new Map();let loadingCard='';
+async function decryptFile(path){
+ const raw=await fetch(path);
  if(!raw.ok)throw Error('pack');
  const file=await raw.arrayBuffer();
- const key=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
- const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:file.slice(0,12)},key,file.slice(12));
- const data=JSON.parse(new TextDecoder().decode(plain));
- data.media=data.media.map(src=>{
-  const bytes=Uint8Array.from(atob(src.split(',')[1]),c=>c.charCodeAt(0));
-  return URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
- });
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:file.slice(0,12)},assetKey,file.slice(12));
+}
+async function load(){
+ assetKey=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
+ const data=JSON.parse(new TextDecoder().decode(await decryptFile('./pack-meta.bin')));
+ data.media=Array(43).fill('');
  return data;
+}
+function asset(i){
+ if(!assets.has(i))assets.set(i,decryptFile('./media/'+i+'.bin').then(bytes=>{
+  d.media[i]=URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
+ }).catch(error=>{assets.delete(i);throw error}));
+ return assets.get(i);
+}
+function requiredMedia(){
+ if(s.k==='cats')return s.c.open?[catId(d,s.i)+1,...(catId(d,s.i)===9?[11]:[])]:s.i<10?[0]:[];
+ if(s.k==='diff'){
+  const j=pairNo(s.i);if(j<0)return [12];
+  if(s.c.open)return [15+j*3];
+  if(s.c.phase==='ready'||(!s.c.awaitScreen&&!s.c.until&&s.c.phase!=='free'))return [];
+  return s.c.phase==='look'||host?[13+j*3]:[13+j*3,14+j*3];
+ }
+ return [];
 }
 function pair(){
  const qr=window.qrcode(0,'M');qr.addData(tvLink);qr.make();
@@ -62,6 +84,17 @@ function render(reset=false){
  if(!host&&!paired){root.innerHTML=pair();return}
  if(!s)return;
  const page=s.k+':'+s.i,old=root.dataset.page;
+ const need=requiredMedia().filter(i=>!d.media[i]);
+ if(need.length){
+  const token=page+':'+s.rev;
+  if(loadingCard!==token){
+   loadingCard=token;
+   root.innerHTML='<section class="loading"><h1>Загружаем картинку…</h1><p>Таймер начнётся после появления изображения.</p></section>';
+   Promise.all(need.map(asset)).then(()=>{if(loadingCard===token){loadingCard='';render(true)}}).catch(()=>{if(loadingCard===token){loadingCard='';setTimeout(()=>render(),1000)}});
+  }
+  return;
+ }
+ loadingCard='';
  root.dataset.page=page;
  document.body.dataset.game=s.k;
  $('brand').textContent=host?titles[s.k]||'Пульт Насти':'Новогодние игры';
@@ -183,10 +216,11 @@ document.addEventListener('click',async e=>{
  if(a==='pair'){modal(pair()+btn('newPair','Создать новый QR-код','gold'));return}
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
-  try{sessionStorage.setItem('snow-room-v7'+(relay||''),room)}catch{}
+  try{sessionStorage.setItem('snow-room-v8'+(relay||''),room)}catch{}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
+  link.broadcast({kind:'seed',book:game.exportState()});
   modal(pair()+btn('newPair','Создать новый QR-код','gold'));
   return
  }
@@ -205,7 +239,7 @@ async function start(){
  try{d=await load()}catch{splash(true);return}
  if(!host){
   game=create(d,'snow-evening:v1',false);
-  try{const storageKey='snow-room-v7'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  try{const storageKey='snow-room-v8'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
@@ -215,6 +249,7 @@ async function start(){
  }
  updateBar();
  link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
+ link.broadcast(host?{kind:'hello'}:{kind:'seed',book:game.exportState()});
  setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
  setInterval(()=>{
   if(host){if(initialized)publish();else link.broadcast({kind:'hello'})}
