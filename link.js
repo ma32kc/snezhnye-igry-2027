@@ -5,6 +5,8 @@ const utf8 = new TextEncoder(), text = new TextDecoder();
 const random = n => crypto.getRandomValues(new Uint8Array(n));
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const MAX = 65536;
+const PROBE_TTL = 25000;
+const PEER_TIMEOUT = 30000;
 // Keep delivery cursors across a close()/connect() on the same page. This only
 // stores ephemeral sender ids and counters, never a secret or message body.
 const cursors = new Map();
@@ -190,16 +192,17 @@ export function connect({ role, secret, onMessage, onStatus }) {
     }
     if (f.to !== id) return;
     if (f.kind === 'pong') {
-      if (!probes.has(f.challenge) || now - probes.get(f.challenge) > 9500) return;
+      if (!probes.has(f.challenge) || now - probes.get(f.challenge) > PROBE_TTL) return;
       probes.delete(f.challenge);
       if (peer !== f.from) {
+        // A second tab or delayed pong must not displace a healthy peer.
+        if (linked && now - lastProof <= PEER_TIMEOUT) return;
         if (!Number.isSafeInteger(f.base) || f.base < 0) return;
         peer = f.from;
         received = Math.max(f.base, cursors.get(peer) || 0);
         clearTimeout(receipt);
         receipt = null;
         waiting.clear();
-        status(false);
       }
       const first = !linked;
       lastProof = now;
@@ -218,9 +221,11 @@ export function connect({ role, secret, onMessage, onStatus }) {
     }
     if (!Number.isSafeInteger(f.seq) || f.seq < 1) return;
     if (f.kind === 'ack' && f.seq <= sent) {
+      lastProof = now;
       for (const seq of pending.keys()) if (seq <= f.seq) pending.delete(seq);
       flush(now);
     } else if (f.kind === 'data' && f.seq <= received + 128) {
+      lastProof = now;
       if (f.seq > received) waiting.set(f.seq, f.body);
       while (waiting.has(received+1) && !closed) {
         const body = waiting.get(++received);
@@ -255,15 +260,16 @@ export function connect({ role, secret, onMessage, onStatus }) {
   function tick() {
     if (closed) return;
     const now = Date.now();
-    for (const [probe, t] of probes) if (now - t > 9500) probes.delete(probe);
-    if (linked && (!available() || now - lastProof > 13500)) status(false);
-    if (now - lastPing >= (linked ? 4500 : 1400)) ping();
+    for (const [probe, t] of probes) if (now - t > PROBE_TTL) probes.delete(probe);
+    // Both routes can briefly reconnect. Keep the session until the peer
+    // itself has been silent for a sustained interval.
+    if (linked && now - lastProof > PEER_TIMEOUT) status(false);
+    if (now - lastPing >= (linked ? 3500 : 1400)) ping();
     flush(now);
   }
   function changed() {
     if (closed) return;
-    if (!available()) status(false);
-    else ping();
+    if (available()) ping();
   }
   function wake() {
     if (closed) return;

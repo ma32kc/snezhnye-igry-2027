@@ -1,4 +1,4 @@
-import {connect} from './link.js';
+import {connect} from './link.js?v=2';
 import {create,pairNo,titles} from './engine.js';
 import {html,btn,list} from './view.js';
 const $=id=>document.getElementById(id);
