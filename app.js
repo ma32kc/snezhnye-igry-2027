@@ -1,6 +1,6 @@
-import {connect} from './link.js?v=5';
-import {create,pairNo,titles} from './engine.js?v=5';
-import {html,btn,list} from './view.js';
+import {connect} from './link.js?v=6';
+import {create,pairNo,titles} from './engine.js?v=6';
+import {html,btn,list} from './view.js?v=6';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
 let k=query.get('k'),room=query.get('r'),host=!!room;
@@ -11,6 +11,7 @@ let d,s,game,link,connected=false,paired=false,pending=false,clockEnd=0,wake,toa
 let initialized=false,lastScreen=0,ackRev=-1,lastAck=0,hostTouched=false,changedAt=0;
 const screenId=makeKey();
 let currentSender=null,currentSenderTime=0;
+let displayCheck=null,displayedRev=-1;
 const screenTime=Date.now();
 function notify(msg){
  clearTimeout(toastId);$('toast').hidden=false;$('toast').textContent=msg;toastId=setTimeout(()=>$('toast').hidden=true,2400)
@@ -70,7 +71,7 @@ function countdown(){
  const el=document.querySelector('.clock');
  if(!el||!s)return;
  const seconds=Math.max(0,Math.ceil((s.c.until?clockEnd-Date.now():s.c.left)/1000));
- el.textContent=seconds+' с';el.classList.toggle('red',seconds<=5);
+ el.textContent=seconds+' с';el.classList.toggle('red',!s.c.awaitScreen&&seconds<=5);
 }
 function setState(v){
  if(s&&v.rev<s.rev)return;
@@ -92,6 +93,20 @@ function initialize(){
  initialized=true;
  publish();
 }
+function acknowledgeDisplay(msg){
+ const rev=msg.state.rev,sender=msg.sender;
+ const ack=()=>link.broadcast({kind:'ack',sender,rev,displayed:true});
+ if(!msg.state.c.awaitScreen){ack();return}
+ if(displayedRev===rev){ack();return}
+ if(displayCheck===rev||document.hidden)return;
+ displayCheck=rev;
+ const images=[...root.querySelectorAll('.photoBox img')];
+ if(!images.length){displayCheck=null;return}
+ Promise.all(images.map(img=>img.decode())).then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ .then(()=>{
+  if(currentSender===sender&&s?.rev===rev&&!document.hidden){displayedRev=rev;ack()}
+ }).catch(()=>{}).finally(()=>{if(displayCheck===rev)displayCheck=null});
+}
 function receive(msg){
  if(!msg||typeof msg.kind!=='string')return;
  if(host){
@@ -100,6 +115,7 @@ function receive(msg){
    initialize();
   }else if(msg.kind==='ack'&&msg.sender===screenId){
    ackRev=Math.max(ackRev,msg.rev);lastAck=Date.now();updateBar();
+   if(msg.displayed&&game.arm(msg.rev))publish();
   }
   return;
  }
@@ -118,7 +134,7 @@ function receive(msg){
  if(!paired){paired=true;root.dataset.page='';}
  if(pop.open&&pop.querySelector('#pair'))pop.close();
  setState(msg.state);
- link.broadcast({kind:'ack',sender:msg.sender,rev:msg.state.rev});
+ acknowledgeDisplay(msg);
  updateBar();
 }
 function onStatus(ok){
@@ -163,8 +179,8 @@ document.addEventListener('click',async e=>{
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
   try{sessionStorage.setItem('snow-room',room)}catch{}
-  tvLink=location.origin+location.pathname+'?v=5#k='+k+'&r='+room;
-  connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;updateBar();
+  tvLink=location.origin+location.pathname+'?v=6#k='+k+'&r='+room;
+  connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
   modal(pair()+btn('newPair','Создать новый QR-код','gold'));
   return
@@ -185,7 +201,7 @@ async function start(){
  if(!host){
   game=create(d,'snow-evening:v1',false);
   try{room=sessionStorage.getItem('snow-room');if(!valid(room)){room=makeKey();sessionStorage.setItem('snow-room',room)}}catch{room=makeKey()}
-  tvLink=location.origin+location.pathname+'?v=5#k='+k+'&r='+room;
+  tvLink=location.origin+location.pathname+'?v=6#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{

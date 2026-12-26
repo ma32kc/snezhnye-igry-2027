@@ -18,7 +18,7 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
    if(restorePause){
     s.task=false;
     for(const c of Object.values(s.book)){
-     if(c.until){c.until=0;c.left=Math.max(1000,c.left)}
+     if(c.until||c.awaitScreen){c.until=0;c.awaitScreen=false;c.left=Math.max(1000,c.left)}
     }
     s.rev++;
    }
@@ -31,6 +31,7 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
  };
  const clockStop=c=>{
   if(c?.until){c.left=Math.max(1,c.until-Date.now());c.until=0}
+  if(c)c.awaitScreen=false;
  };
  function navigate(k,i){
   clockStop(current());
@@ -63,8 +64,13 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
   return {rev:s.rev,k,i,c,active,task:s.task,pos:s.pos,...summary(),now:Date.now()};
  }
  function begin(c,phase='turn'){
-  c.phase=phase;c.left=phase==='look'?10000:15000;c.until=Date.now()+c.left;
-  if(c.moves.length>=4){c.phase='free';c.until=0}
+  c.phase=phase;c.left=phase==='look'?10000:15000;c.until=0;c.awaitScreen=true;
+  if(c.moves.length>=4){c.phase='free';c.awaitScreen=false}
+ }
+ function arm(rev){
+  const c=current();
+  if(s.rev!==rev||s.view!=='diff'||!c?.awaitScreen)return false;
+  c.awaitScreen=false;c.until=Date.now()+c.left;persist();return true;
  }
  function hit(c,i,r){
   const n=c.moves.length,p=n<4?order(data,'diff',i)[n]:-1;
@@ -113,9 +119,9 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
    }else return false;
   }else if(k==='diff'&&!c.open){
    if(type==='clock'&&c.phase!=='free'){
-    if(c.until)clockStop(c);
+    if(c.until||c.awaitScreen)clockStop(c);
     else if(c.phase==='ready')begin(c,'look');
-    else c.until=Date.now()+c.left;
+    else c.awaitScreen=true;
    }else if(type==='hit'&&(c.phase==='turn'&&c.until||c.phase==='free')&&Number.isInteger(value)&&value>=0&&value<5&&!c.moves.some(m=>m.r===value)){
     hit(c,i,value)
    }else if(type==='miss'&&c.phase==='turn'&&c.until)hit(c,i,-1);
@@ -134,6 +140,6 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
   try{localStorage.setItem(saveKey,JSON.stringify(s))}catch{}
   return true;
  }
- return {execute,snapshot,tick,pause,exportState,importState};
+ return {execute,snapshot,tick,pause,arm,exportState,importState};
 }
 

@@ -75,13 +75,13 @@ function six(s,d,host){
 function diff(s,d,host){
  const {i,c}=s,j=pairNo(i);
  if(j<0)return '<section class="paper meme"><img src="'+d.media[12]+'" alt="Шуточная пауза"></section>';
- const scene=d.diff[j],time=['turn','look'].includes(c.phase),looking=c.phase==='look',hidden=c.phase==='ready'||time&&!c.until;
+ const scene=d.diff[j],time=['turn','look'].includes(c.phase),looking=c.phase==='look',waiting=!!c.awaitScreen,hidden=c.phase==='ready'||time&&!c.until&&!waiting;
  const marker=scene.points.map((pt,m)=>c.moves.some(e=>e.r===m)?'<circle cx="'+pt.cx+'" cy="'+pt.cy+'" r="'+pt.r+'" fill="none" stroke="#fff" stroke-width="9"/><circle cx="'+pt.cx+'" cy="'+pt.cy+'" r="'+pt.r+'" fill="none" stroke="#e62320" stroke-width="5"/>':'').join('');
  const targets=host&&!looking&&!c.open?scene.points.map((pt,m)=>c.moves.some(e=>e.r===m)?'':'<circle cx="'+pt.cx+'" cy="'+pt.cy+'" r="'+pt.r+'" fill="#ffda6033" stroke="#154136" stroke-width="8"/><circle cx="'+pt.cx+'" cy="'+pt.cy+'" r="'+pt.r+'" fill="none" stroke="#ffe073" stroke-width="5"/>').join(''):'';
  const img=(k)=>'<div class="photoBox" style="--w:'+scene.w+';--h:'+scene.h+'"><img draggable="false" alt="'+['Оригинал','Без пяти деталей','Все отличия'][k]+'" src="'+d.media[13+j*3+k]+'"><svg '+(host&&(c.phase==='turn'||c.phase==='free')&&!hidden?'data-photo="1"':'')+' viewBox="0 0 '+scene.w+' '+scene.h+'">'+(k===2?'':targets+marker)+'</svg></div>';
  const found=c.moves.filter(m=>m.r>=0).length;
- const label=c.open?'Ответ':hidden?(time?'Пауза':'Приготовьтесь'):looking?'Запомните оригинал':c.phase==='free'?(found===5?'Все пять найдены!':'Ищем вместе без баллов'):'Ходит '+names[s.active];
- const play=time&&c.until;
+ const label=c.open?'Ответ':waiting&&host?'Ждём картинку на ТВ…':hidden?(time?'Пауза':'Приготовьтесь'):looking?'Запомните оригинал':c.phase==='free'?(found===5?'Все пять найдены!':'Ищем вместе без баллов'):'Ходит '+names[s.active];
+ const play=time&&(c.until||waiting);
  const last=c.moves.at(-1);
  const info=last?(last.r<0?last.r===-2?'Время вышло':'Мимо':last.v?names[last.p]+' +75':'Нашли!'):'';
  return '<section class="paper diff"><div class="turnline"><b>'+label+'</b>'+(time?'<strong class="clock"></strong>':'')+'<span>'+found+' / 5</span></div>'+
