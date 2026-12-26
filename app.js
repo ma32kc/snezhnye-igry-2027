@@ -1,6 +1,6 @@
-import {connect as connectMqtt} from './link.js?v=6';
-import {connectHttp} from './http-link.js?v=8';
-import {create,pairNo,catId,titles} from './engine.js?v=6';
+import {connect as connectMqtt} from './link.js?v=9';
+import {connectHttp} from './http-link.js?v=9';
+import {create,pairNo,catId,titles} from './engine.js?v=9';
 import {html,btn,list} from './view.js?v=6';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
@@ -13,7 +13,7 @@ function connect(opts){
  const routes=[connectHttp({...opts,relay,onStatus:report(0)}),connectMqtt({...opts,onStatus:report(1)})];
  return {broadcast(obj){for(const route of routes)route.broadcast(obj)},close(){for(const route of routes)route.close()}};
 }
-const pageUrl=()=>location.origin+location.pathname+'?v=8'+(relay?'&relay='+encodeURIComponent(relay):'');
+const pageUrl=()=>location.origin+location.pathname+'?v=9'+(relay?'&relay='+encodeURIComponent(relay):'');
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -23,7 +23,7 @@ let initialized=false,lastScreen=0,ackRev=-1,lastAck=0,hostTouched=false,changed
 const screenId=makeKey();
 let currentSender=null,currentSenderTime=0;
 let displayCheck=null,displayedRev=-1;
-const screenTime=Date.now();
+let screenTime=Date.now();
 function notify(msg){
  clearTimeout(toastId);$('toast').hidden=false;$('toast').textContent=msg;toastId=setTimeout(()=>$('toast').hidden=true,2400)
 }
@@ -111,16 +111,16 @@ function countdown(){
  const seconds=Math.max(0,Math.ceil((s.c.until?clockEnd-Date.now():s.c.left)/1000));
  el.textContent=seconds+' с';el.classList.toggle('red',!s.c.awaitScreen&&seconds<=5);
 }
-function setState(v){
- if(s&&v.rev<s.rev)return;
- const same=s&&v.rev===s.rev;
+function setState(v,replace=false){
+ if(!replace&&s&&v.rev<s.rev)return;
+ const same=!replace&&s&&v.rev===s.rev;
  if(!same)changedAt=Date.now();
  s=v;
  clockEnd=Date.now()+Math.max(0,v.c.until-v.now);
  if(!same||!root.dataset.page)render()
 }
 function publish(){
- if(!host||!initialized)return;
+ if(!host||!initialized||document.hidden)return;
  const snapshot=game.snapshot();
  setState(snapshot);
  link?.broadcast({kind:'state',sender:screenId,started:screenTime,state:snapshot,book:game.exportState()});
@@ -148,6 +148,7 @@ function acknowledgeDisplay(msg){
 function receive(msg){
  if(!msg||typeof msg.kind!=='string')return;
  if(host){
+  if(msg.kind==='request-state'){if(initialized)publish();return}
   if(msg.kind==='seed'&&!hostTouched){
    if(game.importState(msg.book))setState(game.snapshot());
    initialize();
@@ -162,16 +163,18 @@ function receive(msg){
   return;
  }
  if(msg.kind!=='state'||!msg.state||!msg.book||!Number.isSafeInteger(msg.started))return;
- if(currentSender!==msg.sender){
-  if(currentSender&&msg.started<=currentSenderTime)return;
+ const changedSender=currentSender!==msg.sender;
+ if(changedSender){
+  if(currentSender&&msg.started<=currentSenderTime&&Date.now()-lastScreen<6500)return;
   currentSender=msg.sender;currentSenderTime=msg.started;
+  displayCheck=null;displayedRev=-1;
  }
- if(msg.state.rev<game.snapshot().rev){link.broadcast({kind:'seed',book:game.exportState()});return}
- if(!game.importState(msg.book))return;
+ if(!changedSender&&msg.state.rev<game.snapshot().rev){link.broadcast({kind:'seed',book:game.exportState()});return}
+ if(!game.importState(msg.book,changedSender))return;
  lastScreen=Date.now();
  if(!paired){paired=true;root.dataset.page='';}
  if(pop.open&&pop.querySelector('#pair'))pop.close();
- setState(msg.state);
+ setState(msg.state,changedSender);
  acknowledgeDisplay(msg);
  updateBar();
 }
@@ -214,9 +217,13 @@ document.addEventListener('click',async e=>{
   try{await navigator.clipboard.writeText(tvLink);notify('Ссылка на пульт скопирована')}catch{notify('Скопируйте адрес ссылки под QR-кодом')};return
  }
  if(a==='pair'){modal(pair()+btn('newPair','Создать новый QR-код','gold'));return}
+ if(a==='resync'&&!host){
+  currentSender=null;currentSenderTime=0;displayCheck=null;displayedRev=-1;
+  link.broadcast({kind:'request-state'});notify('Запрашиваем текущее состояние у телефона');return
+ }
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
-  try{sessionStorage.setItem('snow-room-v8'+(relay||''),room)}catch{}
+ try{sessionStorage.setItem('snow-room-v9'+(relay||''),room)}catch{}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
@@ -239,9 +246,9 @@ async function start(){
  try{d=await load()}catch{splash(true);return}
  if(!host){
   game=create(d,'snow-evening:v1',false);
-  try{const storageKey='snow-room-v8'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  try{const storageKey='snow-room-v9'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
-  status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
+  status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('resync','Обновить экран','ghost')+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
   game=create(d,'snow-evening:host:'+room);
@@ -253,10 +260,11 @@ async function start(){
  setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
  setInterval(()=>{
   if(host){if(initialized)publish();else link.broadcast({kind:'hello'})}
+  else if(paired&&Date.now()-lastScreen>4500)link.broadcast({kind:'request-state'});
   updateBar();
  },1400);
  document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden){keepAwake();if(host){link.broadcast({kind:'hello'});publish()}}
+  if(!document.hidden){keepAwake();if(host){screenTime=Date.now();link.broadcast({kind:'hello'});publish()}}
  });
  window.addEventListener('pagehide',e=>{if(!e.persisted)link.close()});
  keepAwake();

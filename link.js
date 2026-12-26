@@ -181,7 +181,7 @@ export function connect({ role, secret, onMessage, onStatus }) {
     }
   }
   function handle(f) {
-    if (!f || !/^[0-9a-f]{24}$/.test(f.from) || f.from === id || closed || retired.has(f.from)) return;
+    if (!f || !/^[0-9a-f]{24}$/.test(f.from) || f.from === id || closed) return;
     const now = Date.now();
     // Each encrypted room has its own role-specific topic. Screen snapshots
     // can arrive before peer negotiation and are safe to apply by revision.
@@ -189,6 +189,7 @@ export function connect({ role, secret, onMessage, onStatus }) {
       onMessage?.(f.body);
       return;
     }
+    if(retired.has(f.from)) return;
     if (f.kind === 'ping') {
       if (!/^[0-9a-f]{24}$/.test(f.challenge)) return;
       // Start a reloaded peer at the earliest message still awaiting a receipt.

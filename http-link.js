@@ -11,6 +11,14 @@ export function connectHttp({role,secret,relay,onMessage,onStatus}) {
   const other=role==='tv'?'host':'tv';
   let closed=false, linked=false, pending=null, sending=false, url, key, seq=0, last=0;
   const abort=new AbortController();
+  async function request(target, options={}, timeout=4000){
+    const requestAbort=new AbortController();
+    const cancel=()=>requestAbort.abort();
+    const timer=setTimeout(cancel,timeout);
+    abort.signal.addEventListener('abort',cancel,{once:true});
+    try{return await fetch(target,{...options,signal:requestAbort.signal})}
+    finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
+  }
   function status(up){if(up!==linked){linked=up;onStatus(up)}}
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   async function send(){
@@ -22,7 +30,7 @@ export function connectHttp({role,secret,relay,onMessage,onStatus}) {
         const iv=crypto.getRandomValues(new Uint8Array(12));
         const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(role)},key,enc.encode(JSON.stringify(obj)));
         const packet=new Uint8Array(12+ciphertext.byteLength);packet.set(iv);packet.set(new Uint8Array(ciphertext),12);
-        const res=await fetch(url+'/'+role,{method:'POST',body:base64(packet),cache:'no-store',signal:abort.signal});
+        const res=await request(url+'/'+role,{method:'POST',body:base64(packet),cache:'no-store'});
         if(!res.ok)throw Error('relay post');
       }
     }catch{if(!closed)await delay(400)}
@@ -31,7 +39,7 @@ export function connectHttp({role,secret,relay,onMessage,onStatus}) {
   async function poll(){
     while(!closed){
       try{
-        const res=await fetch(url+'/'+other+'?after='+seq,{cache:'no-store',signal:abort.signal});
+        const res=await request(url+'/'+other+'?after='+seq,{cache:'no-store'},12000);
         if(!res.ok)throw Error('relay poll');
         const answer=await res.json();
         if(answer.packet&&answer.seq>seq){

@@ -134,8 +134,8 @@ export function create(data,saveKey='snow-evening:v1',restorePause=true){
   clockStop(c);s.task=false;persist();return true
  }
  function exportState(){return structuredClone(s)}
- function importState(value){
-  if(!value||!value.pos||!value.book||!Number.isSafeInteger(value.rev)||value.rev<s.rev)return false;
+ function importState(value,replace=false){
+  if(!value||!value.pos||!value.book||!Number.isSafeInteger(value.rev)||(!replace&&value.rev<s.rev))return false;
   s=structuredClone(value);
   try{localStorage.setItem(saveKey,JSON.stringify(s))}catch{}
   return true;
