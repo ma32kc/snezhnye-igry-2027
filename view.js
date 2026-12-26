@@ -87,7 +87,7 @@ function diff(s,d,host){
  return '<section class="paper diff"><div class="turnline"><b>'+label+'</b>'+(time?'<strong class="clock"></strong>':'')+'<span>'+found+' / 5</span></div>'+
  (hidden?'<div class="wait"><h1>'+esc(scene.title)+'</h1><p>'+(time?'Продолжим с той же секунды':'Сначала 10 секунд на запоминание.<br>Затем каждому по 15 секунд на одно отличие.')+'</p></div>':'<div class="pair '+(c.open||looking?'single':'')+'">'+(c.open?img(2):looking||host?img(0):img(0)+img(1))+'</div>')+
  '<div class="statusline">'+(info&&!c.open?info+' · ':'')+(c.open?'Все пять отличий отмечены':!hidden&&!looking?(host?'Жёлтые метки видны только тебе':'Оригинал слева · Копия справа'):looking?'Смотрим молча':'Порядок ходов')+'</div>'+
- '<div class="order">'+order(d,'diff',j).map((p,l)=>'<span class="'+(p===s.active?'on':'')+'">'+(c.moves[l]?c.moves[l].v?'✓ ':'– ':'')+names[p]+'</span>').join('')+'</div></section>'+
+ '<div class="order">'+order(d,'diff',i).map((p,l)=>'<span class="'+(p===s.active?'on':'')+'">'+(c.moves[l]?c.moves[l].v?'✓ ':'– ':'')+names[p]+'</span>').join('')+'</div></section>'+
  (host?'<div class="actions">'+(!c.open&&c.phase!=='free'?btn('clock',play?'Пауза':time?'Продолжить':'Начать просмотр','gold','id="clock"'):'')+(c.phase==='turn'&&play?btn('miss','Мимо','', 'id="miss"'):'')+(!c.open&&last?btn('undo','Отменить','','id="undo"'):'')+(!c.open?btn('allAsk','Все отличия'):'')+'</div>':'')
 }
 export function html(s,d,host){
