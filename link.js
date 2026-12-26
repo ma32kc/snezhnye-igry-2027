@@ -135,12 +135,13 @@ export function connect({ role, secret, onMessage, onStatus }) {
   if (!globalThis.crypto?.subtle) throw new Error('Для связи требуется HTTPS');
   const raw = Uint8Array.from(atob(secret.replace(/-/g, '+').replace(/_/g, '/') + '='), c => c.charCodeAt(0));
   const id = hex(random(12)), other = role === 'tv' ? 'host' : 'tv';
+  const started = Date.now();
   const domain = part => utf8.encode('family-link/v1/' + part);
   const tx = domain('from/' + role), rx = domain('from/' + other);
   const topic = async who => 'fl1/' + hex(new Uint8Array(await crypto.subtle.digest('SHA-256', join(domain('in/' + who + '/'), raw))));
   const pending = new Map(), waiting = new Map(), probes = new Map(), seen = new Set();
   const routes = [], retired = new Set();
-  let key, peer, heartbeat, receipt, sent = 0, received = 0, lastProof = 0, lastPing = 0;
+  let key, peer, peerStarted = 0, heartbeat, receipt, sent = 0, received = 0, lastProof = 0, lastPing = 0;
   let linked = false, closed = false;
 
   function status(up) {
@@ -155,7 +156,7 @@ export function connect({ role, secret, onMessage, onStatus }) {
   async function transmit(frame, farewell = false) {
     if (!key || !available() || (closed && !farewell)) return;
     const iv = random(12);
-    const bytes = utf8.encode(JSON.stringify({ from:id, ...frame }));
+    const bytes = utf8.encode(JSON.stringify({ from:id, started, ...frame }));
     const encrypted = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:tx}, key, bytes);
     if (closed && !farewell) return;
     const packetBytes = join(iv, new Uint8Array(encrypted));
@@ -193,17 +194,23 @@ export function connect({ role, secret, onMessage, onStatus }) {
     if (f.to !== id) return;
     if (f.kind === 'pong') {
       if (!probes.has(f.challenge) || now - probes.get(f.challenge) > PROBE_TTL) return;
-      probes.delete(f.challenge);
+      const stamp = Number.isSafeInteger(f.started) ? f.started : 0;
       if (peer !== f.from) {
-        // A second tab or delayed pong must not displace a healthy peer.
-        if (linked && now - lastProof <= PEER_TIMEOUT) return;
+        // A newly opened phone page can replace the old QR preview/tab.
+        // Delayed replies from older tabs must not take the session back.
+        if (linked && stamp <= peerStarted && now - lastProof <= PEER_TIMEOUT) return;
         if (!Number.isSafeInteger(f.base) || f.base < 0) return;
+        if(peer) retired.add(peer);
         peer = f.from;
+        peerStarted = stamp;
         received = Math.max(f.base, cursors.get(peer) || 0);
         clearTimeout(receipt);
         receipt = null;
         waiting.clear();
+        for (const item of pending.values()) item.last = 0;
+        if(linked) onStatus?.(true);
       }
+      probes.delete(f.challenge);
       const first = !linked;
       lastProof = now;
       if (first) for (const item of pending.values()) item.last = 0;
@@ -216,7 +223,9 @@ export function connect({ role, secret, onMessage, onStatus }) {
       retired.add(f.from);
       if (Number.isSafeInteger(f.seq) && f.seq <= sent)
         for (const seq of pending.keys()) if (seq <= f.seq) pending.delete(seq);
-      status(false);
+      // Browser handoffs (QR scanner to Safari/Chrome) can emit a goodbye
+      // before the replacement page connects. Give it time to reconnect.
+      lastProof = now;
       return;
     }
     if (!Number.isSafeInteger(f.seq) || f.seq < 1) return;

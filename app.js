@@ -1,4 +1,4 @@
-import {connect} from './link.js?v=2';
+import {connect} from './link.js?v=3';
 import {create,pairNo,titles} from './engine.js';
 import {html,btn,list} from './view.js';
 const $=id=>document.getElementById(id);
@@ -132,7 +132,16 @@ document.addEventListener('click',async e=>{
  if(a==='copy'){
   try{await navigator.clipboard.writeText(tvLink);notify('Ссылка на пульт скопирована')}catch{notify('Скопируйте адрес ссылки под QR-кодом')};return
  }
- if(a==='pair'){modal(pair());return}
+ if(a==='pair'){modal(pair()+btn('newPair','Создать новый QR-код','gold'));return}
+ if(a==='newPair'&&!host){
+  link.close();room=makeKey();
+  try{sessionStorage.setItem('snow-room',room)}catch{}
+  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room;
+  connected=false;updateBar();
+  link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
+  modal(pair()+btn('newPair','Создать новый QR-код','gold'));
+  return
+ }
  if(a==='rules'){
   modal('<h2>Правила вечера</h2><p>В каждой игре можно разыграть 3 000 баллов. Общий счёт сохраняется на устройстве с телевизором.</p><p><b>Коты и оба квиза.</b> Нажми имя первого угадавшего. Ему достанутся 100 баллов. Можно сначала открыть ответ. В сценках баллы получает только тот, кто угадал.</p><p><b>Отличия.</b> Десять секунд на оригинал, затем четыре хода по 15 секунд. Нажми найденную деталь на любой картинке — игрок получит 75 баллов. После четырёх ходов ищите вместе без баллов.</p><p><b>Шесть ответов.</b> Выбери имя и нажми подходящий ответ. Игрок получит столько баллов, сколько стоит строка. Если не угадал, нажми «Мимо». Цены ответов игровые.</p>');return
  }
