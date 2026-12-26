@@ -1,0 +1,169 @@
+import {connect} from './link.js';
+import {create,pairNo,titles} from './engine.js';
+import {html,btn,list} from './view.js';
+const $=id=>document.getElementById(id);
+const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
+let k=query.get('k'),room=query.get('r'),host=!!room;
+const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
+const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const readKey=x=>Uint8Array.from(atob(x.replaceAll('-','+').replaceAll('_','/')+'='),v=>v.charCodeAt(0));
+let d,s,game,link,connected=false,paired=false,pending=false,clockEnd=0,wake,toastId,checkId,tvLink;
+function notify(msg){
+ clearTimeout(toastId);$('toast').hidden=false;$('toast').textContent=msg;toastId=setTimeout(()=>$('toast').hidden=true,2400)
+}
+function modal(markup){pop.innerHTML=markup+btn('close','Закрыть','ghost');if(!pop.open)pop.showModal()}
+function splash(error){
+ status.textContent='Семейная игра';
+ root.innerHTML='<section class="loading"><h1>Новогодние игры</h1><p>'+(error?'Не удалось открыть карточки. Проверьте подключение и полную ссылку.':'Откройте личную ссылку на телевизоре или ноутбуке. Ведущая подключается по QR-коду с этого экрана.')+'</p><form id="unlock"><input aria-label="Семейная ссылка" placeholder="Вставьте семейную ссылку" type="password" required autocomplete="off"><button class="gold">Открыть</button></form></section>';
+ $('unlock').onsubmit=e=>{
+  e.preventDefault();const v=e.target.querySelector('input').value.trim(),frag=v.includes('#')?v.split('#').at(-1):'k='+v;
+  if(!valid(new URLSearchParams(frag).get('k')))return notify('Нужна полная ссылка с ключом');
+  location.replace(location.pathname+'#'+frag);location.reload();
+ }
+}
+async function load(){
+ const raw=await fetch('./pack.bin');
+ if(!raw.ok)throw Error('pack');
+ const file=await raw.arrayBuffer();
+ const key=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:file.slice(0,12)},key,file.slice(12));
+ const data=JSON.parse(new TextDecoder().decode(plain));
+ data.media=data.media.map(src=>{
+  const bytes=Uint8Array.from(atob(src.split(',')[1]),c=>c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
+ });
+ return data;
+}
+function pair(){
+ const qr=window.qrcode(0,'M');qr.addData(tvLink);qr.make();
+ return '<section id="pair"><div class="welcome"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние<br>игры</h1><p>Настя, наведи камеру телефона на QR-код. На телефоне откроется пульт, а на этом экране останется игра для всей семьи.</p><div class="pairBtns">'+btn('full','На весь экран','gold')+btn('copy','Скопировать ссылку на пульт','ghost')+'</div></div><div class="scan"><div class="qr">'+qr.createSvgTag({cellSize:6,margin:20,scalable:true})+'</div><a id="hostLink" href="'+tvLink+'" target="_blank" rel="noopener noreferrer">Открыть пульт в новой вкладке ↗</a></div></section>'
+}
+async function keepAwake(){
+ if(document.hidden||!navigator.wakeLock||wake&&!wake.released)return;
+ try{wake=await navigator.wakeLock.request('screen')}catch{}
+}
+function updateBar(){
+ status.textContent=host?(connected?'ТВ на связи':'Ищем телевизор…'):(connected?'Пульт подключён':'Ожидание пульта…');
+ status.classList.toggle('ready',connected)
+}
+function render(reset=false){
+ if(!host&&!paired){root.innerHTML=pair();return}
+ if(!s)return;
+ const page=s.k+':'+s.i,old=root.dataset.page;
+ root.dataset.page=page;
+ document.body.dataset.game=s.k;
+ $('brand').textContent=host?titles[s.k]||'Пульт Насти':'Новогодние игры';
+ root.innerHTML=html(s,d,host);
+ if(reset||page!==old)window.scrollTo(0,0);
+ if(!host){
+  $('tvtools').hidden=false;
+ }
+ countdown();
+}
+function countdown(){
+ const el=document.querySelector('.clock');
+ if(!el||!s)return;
+ const seconds=Math.max(0,Math.ceil((s.c.until?clockEnd-Date.now():s.c.left)/1000));
+ el.textContent=seconds+' с';el.classList.toggle('red',seconds<=5);
+}
+function setState(v){
+ if(host&&s&&v.rev<s.rev)return;
+ const same=s&&v.rev===s.rev;
+ s=v;
+ clockEnd=Date.now()+Math.max(0,v.c.until-v.now);
+ pending=false;document.body.classList.remove('pending');
+ if(!same||!root.dataset.page)render()
+}
+function publish(){
+ const snapshot=game.snapshot();
+ setState(snapshot);
+ if(connected)link.send({state:snapshot});
+}
+function sync(){if(connected)link.send({ask:true})}
+function receive(msg){
+ if(host){if(msg.state)setState(msg.state);return}
+ if(msg.ask)return publish();
+ if(typeof msg.a!=='string')return;
+ if(!game.tick()&&msg.rev===game.snapshot().rev)game.execute(msg.a,msg.v);
+ publish();
+}
+function onStatus(ok){
+ connected=ok;updateBar();
+ if(ok){
+  if(!host){
+   if(!paired){paired=true;root.dataset.page='';}
+   if(pop.open&&pop.querySelector('#pair'))pop.close();
+   publish()
+  }else sync()
+ }else{
+  pending=false;document.body.classList.remove('pending');
+  if(!host&&game.pause())publish()
+ }
+}
+function command(a,v){
+ if(!host||!connected||!s){notify('Нет связи с телевизором');return}
+ if(pending)return;
+ pending=true;document.body.classList.add('pending');
+ link.send({a,v,rev:s.rev});
+ clearTimeout(checkId);
+ checkId=setTimeout(()=>{if(pending){sync();notify('Ждём подтверждения от телевизора…')}},2400);
+}
+function selectedPhoto(svg,e){
+ if(!host||s?.k!=='diff'||!svg.hasAttribute('data-photo'))return;
+ const box=svg.getBoundingClientRect(),scene=d.diff[pairNo(s.i)];
+ const kx=scene.w/box.width,ky=scene.h/box.height;
+ const px=(e.clientX-box.left)*kx,py=(e.clientY-box.top)*ky;
+ const dist=scene.points.map(p=>Math.min(Math.hypot((px-p.x)/Math.max(p.rx+5,11*kx),(py-p.y)/Math.max(p.ry+5,11*ky)),Math.hypot(px-p.cx,py-p.cy)/p.r));
+ const m=dist.indexOf(Math.min(...dist));
+ if(dist[m]>1.13){notify('Здесь всё на месте. Для промаха нажми «Мимо».');return}
+ if(s.c.moves.some(e=>e.r===m))return notify('Уже найдено');
+ command('hit',m)
+}
+document.addEventListener('click',async e=>{
+ const svg=e.target.closest('svg[data-photo]');
+ if(svg){selectedPhoto(svg,e);return}
+ const b=e.target.closest('button[data-a]');
+ if(!b||b.disabled)return;
+ const a=b.dataset.a,v=b.dataset.v;
+ if(a==='close'){pop.close();return}
+ if(a==='full'){
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('Разверните окно браузера на весь экран')};return
+ }
+ if(a==='copy'){
+  try{await navigator.clipboard.writeText(tvLink);notify('Ссылка на пульт скопирована')}catch{notify('Скопируйте адрес ссылки под QR-кодом')};return
+ }
+ if(a==='pair'){modal(pair());return}
+ if(a==='rules'){
+  modal('<h2>Правила вечера</h2><p>В каждой игре можно разыграть 3 000 баллов. Общий счёт сохраняется на устройстве с телевизором.</p><p><b>Коты и оба квиза.</b> Нажми имя первого угадавшего. Ему достанутся 100 баллов. Можно сначала открыть ответ. В сценках баллы получает только тот, кто угадал.</p><p><b>Отличия.</b> Десять секунд на оригинал, затем четыре хода по 15 секунд. Нажми найденную деталь на любой картинке — игрок получит 75 баллов. После четырёх ходов ищите вместе без баллов.</p><p><b>Шесть ответов.</b> Выбери имя и нажми подходящий ответ. Игрок получит столько баллов, сколько стоит строка. Если не угадал, нажми «Мимо». Цены ответов игровые.</p>');return
+ }
+ if(a==='list'){modal(list(s));return}
+ if(a==='resetAsk'){modal('<h2>Начать новую партию?</h2><p>Сбросятся все пять игр и общий счёт.</p>'+btn('reset','Сбросить счёт и начать','gold'));return}
+ if(a==='allAsk'){modal('<h2>Открыть все ответы?</h2><p>Оставшиеся ответы появятся на ТВ без начисления баллов.</p>'+btn('reveal','Открыть на ТВ','gold'));return}
+ if(pop.open)pop.close();
+ command(a,a==='enter'?v:v===undefined?null:Number(v))
+});
+async function start(){
+ if(!valid(k)||host&&!valid(room)){splash(false);return}
+ document.body.classList.add(host?'host':'tv');
+ try{d=await load()}catch{splash(true);return}
+ if(!host){
+  game=create(d);
+  try{room=sessionStorage.getItem('snow-room');if(!valid(room)){room=makeKey();sessionStorage.setItem('snow-room',room)}}catch{room=makeKey()}
+  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room;
+  status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
+  render()
+ }else{
+  root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Подключаемся к игре. Оставьте страницу с QR-кодом открытой на большом экране.</p></section>';
+ }
+ updateBar();
+ link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
+ setInterval(()=>{if(!host&&game.tick())publish();countdown()},100);
+ setInterval(()=>{if(host&&(!s||pending))sync()},4500);
+ document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden){keepAwake();if(host)sync();else publish()}
+ });
+ window.addEventListener('pagehide',e=>{if(!e.persisted)link.close()});
+ keepAwake();
+}
+start().catch(()=>{status.textContent='Не удалось подключиться';notify('Обновите страницу и проверьте интернет')});
+
