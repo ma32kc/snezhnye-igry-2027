@@ -1,8 +1,13 @@
-import {connect} from './link.js?v=6';
+import {connect as connectMqtt} from './link.js?v=6';
+import {connectHttp} from './http-link.js?v=7';
 import {create,pairNo,titles} from './engine.js?v=6';
 import {html,btn,list} from './view.js?v=6';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
+const relayParam=new URLSearchParams(location.search).get('relay');
+const relay=/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
+const connect=opts=>relay?connectHttp({...opts,relay}):connectMqtt(opts);
+const pageUrl=()=>location.origin+location.pathname+'?v=7'+(relay?'&relay='+encodeURIComponent(relay):'');
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -178,8 +183,8 @@ document.addEventListener('click',async e=>{
  if(a==='pair'){modal(pair()+btn('newPair','Создать новый QR-код','gold'));return}
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
-  try{sessionStorage.setItem('snow-room',room)}catch{}
-  tvLink=location.origin+location.pathname+'?v=6#k='+k+'&r='+room;
+  try{sessionStorage.setItem('snow-room-v7'+(relay||''),room)}catch{}
+  tvLink=pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
   modal(pair()+btn('newPair','Создать новый QR-код','gold'));
@@ -200,8 +205,8 @@ async function start(){
  try{d=await load()}catch{splash(true);return}
  if(!host){
   game=create(d,'snow-evening:v1',false);
-  try{room=sessionStorage.getItem('snow-room');if(!valid(room)){room=makeKey();sessionStorage.setItem('snow-room',room)}}catch{room=makeKey()}
-  tvLink=location.origin+location.pathname+'?v=6#k='+k+'&r='+room;
+  try{const storageKey='snow-room-v7'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  tvLink=pageUrl()+'#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
@@ -210,7 +215,6 @@ async function start(){
  }
  updateBar();
  link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
- if(host)setTimeout(initialize,3500);
  setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
  setInterval(()=>{
   if(host){if(initialized)publish();else link.broadcast({kind:'hello'})}
