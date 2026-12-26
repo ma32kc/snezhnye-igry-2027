@@ -1,5 +1,5 @@
-import {connect} from './link.js?v=4';
-import {create,pairNo,titles} from './engine.js';
+import {connect} from './link.js?v=5';
+import {create,pairNo,titles} from './engine.js?v=5';
 import {html,btn,list} from './view.js';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
@@ -8,8 +8,10 @@ const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const readKey=x=>Uint8Array.from(atob(x.replaceAll('-','+').replaceAll('_','/')+'='),v=>v.charCodeAt(0));
 let d,s,game,link,connected=false,paired=false,pending=false,clockEnd=0,wake,toastId,tvLink;
-const completed=new Map();
-function clearPending(){pending=false;document.body.classList.remove('pending')}
+let initialized=false,lastScreen=0,ackRev=-1,lastAck=0,hostTouched=false,changedAt=0;
+const screenId=makeKey();
+let currentSender=null,currentSenderTime=0;
+const screenTime=Date.now();
 function notify(msg){
  clearTimeout(toastId);$('toast').hidden=false;$('toast').textContent=msg;toastId=setTimeout(()=>$('toast').hidden=true,2400)
 }
@@ -45,8 +47,10 @@ async function keepAwake(){
  try{wake=await navigator.wakeLock.request('screen')}catch{}
 }
 function updateBar(){
- status.textContent=host?(connected?'ТВ на связи':'Ищем телевизор…'):(connected?'Пульт подключён':'Ожидание пульта…');
- status.classList.toggle('ready',connected)
+ const fresh=host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000;
+ const caughtUp=ackRev>=(s?.rev??0)||Date.now()-changedAt<2200;
+ status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?'Ожидание обновления…':'Ожидание пульта…');
+ status.classList.toggle('ready',fresh&&(!host||caughtUp))
 }
 function render(reset=false){
  if(!host&&!paired){root.innerHTML=pair();return}
@@ -69,56 +73,67 @@ function countdown(){
  el.textContent=seconds+' с';el.classList.toggle('red',seconds<=5);
 }
 function setState(v){
- if(host&&s&&v.rev<s.rev)return;
+ if(s&&v.rev<s.rev)return;
  const same=s&&v.rev===s.rev;
+ if(!same)changedAt=Date.now();
  s=v;
  clockEnd=Date.now()+Math.max(0,v.c.until-v.now);
  if(!same||!root.dataset.page)render()
 }
-function publish(ack){
+function publish(){
+ if(!host||!initialized)return;
  const snapshot=game.snapshot();
  setState(snapshot);
- if(connected)link.direct({state:snapshot,ack});
+ link?.broadcast({kind:'state',sender:screenId,started:screenTime,state:snapshot,book:game.exportState()});
+ updateBar();
 }
-function sync(){if(connected)link.direct({ask:true})}
+function initialize(){
+ if(initialized)return;
+ initialized=true;
+ publish();
+}
 function receive(msg){
+ if(!msg||typeof msg.kind!=='string')return;
  if(host){
-  if(msg.state)setState(msg.state);
-  if(pending&&msg.ack===pending.id){clearPending();$('toast').hidden=true}
-  return
+  if(msg.kind==='seed'&&!hostTouched){
+   if(game.importState(msg.book))setState(game.snapshot());
+   initialize();
+  }else if(msg.kind==='ack'&&msg.sender===screenId){
+   ackRev=Math.max(ackRev,msg.rev);lastAck=Date.now();updateBar();
+  }
+  return;
  }
- if(msg.ask)return publish();
- if(typeof msg.a!=='string'||typeof msg.id!=='string')return;
- if(!completed.has(msg.id)){
-  if(!game.tick()&&msg.rev===game.snapshot().rev)game.execute(msg.a,msg.v);
-  completed.set(msg.id,true);
-  if(completed.size>256)completed.delete(completed.keys().next().value);
+ if(msg.kind==='hello'){
+  link.broadcast({kind:'seed',book:game.exportState()});
+  return;
  }
- publish(msg.id);
+ if(msg.kind!=='state'||!msg.state||!msg.book||!Number.isSafeInteger(msg.started))return;
+ if(currentSender!==msg.sender){
+  if(currentSender&&msg.started<=currentSenderTime)return;
+  currentSender=msg.sender;currentSenderTime=msg.started;
+ }
+ if(msg.state.rev<game.snapshot().rev){link.broadcast({kind:'seed',book:game.exportState()});return}
+ if(!game.importState(msg.book))return;
+ lastScreen=Date.now();
+ if(!paired){paired=true;root.dataset.page='';}
+ if(pop.open&&pop.querySelector('#pair'))pop.close();
+ setState(msg.state);
+ link.broadcast({kind:'ack',sender:msg.sender,rev:msg.state.rev});
+ updateBar();
 }
 function onStatus(ok){
  connected=ok;updateBar();
  if(ok){
-  if(!host){
-   if(!paired){paired=true;root.dataset.page='';}
-   if(pop.open&&pop.querySelector('#pair'))pop.close();
-   publish()
-  }else sync()
- }else{
-  if(!host&&game.pause())publish()
+  if(host){link.broadcast({kind:'hello'});if(initialized)publish()}
+  else link.broadcast({kind:'seed',book:game.exportState()});
  }
 }
 function command(a,v){
- if(!host||!connected||!s){notify('Нет связи с телевизором');return}
- if(pending)return;
- pending={a,v,rev:s.rev,id:makeKey(),since:Date.now()};
- document.body.classList.add('pending');
- link.direct(pending);
-}
-function retryCommand(){
- if(!host||!pending)return;
- if(Date.now()-pending.since>10000){clearPending();sync();notify('Команда не подтверждена. Проверьте ТВ и нажмите ещё раз.');return}
- if(connected)link.direct(pending);
+ if(!host||!initialized||!s)return;
+ hostTouched=true;
+ game.tick();
+ game.execute(a,v);
+ publish();
 }
 function selectedPhoto(svg,e){
  if(!host||s?.k!=='diff'||!svg.hasAttribute('data-photo'))return;
@@ -148,14 +163,14 @@ document.addEventListener('click',async e=>{
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
   try{sessionStorage.setItem('snow-room',room)}catch{}
-  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room;
-  connected=false;updateBar();
+  tvLink=location.origin+location.pathname+'?v=5#k='+k+'&r='+room;
+  connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
   modal(pair()+btn('newPair','Создать новый QR-код','gold'));
   return
  }
  if(a==='rules'){
-  modal('<h2>Правила вечера</h2><p>В каждой игре можно разыграть 3 000 баллов. Общий счёт сохраняется на устройстве с телевизором.</p><p><b>Коты и оба квиза.</b> Нажми имя первого угадавшего. Ему достанутся 100 баллов. Можно сначала открыть ответ. В сценках баллы получает только тот, кто угадал.</p><p><b>Отличия.</b> Десять секунд на оригинал, затем четыре хода по 15 секунд. Нажми найденную деталь на любой картинке — игрок получит 75 баллов. После четырёх ходов ищите вместе без баллов.</p><p><b>Шесть ответов.</b> Выбери имя и нажми подходящий ответ. Игрок получит столько баллов, сколько стоит строка. Если не угадал, нажми «Мимо». Цены ответов игровые.</p>');return
+  modal('<h2>Правила вечера</h2><p>В каждой игре можно разыграть 3 000 баллов. Общий счёт сохраняется на телефоне и телевизоре.</p><p><b>Коты и оба квиза.</b> Нажми имя первого угадавшего. Ему достанутся 100 баллов. Можно сначала открыть ответ. В сценках баллы получает только тот, кто угадал.</p><p><b>Отличия.</b> Десять секунд на оригинал, затем четыре хода по 15 секунд. Нажми найденную деталь на любой картинке — игрок получит 75 баллов. После четырёх ходов ищите вместе без баллов.</p><p><b>Шесть ответов.</b> Выбери имя и нажми подходящий ответ. Игрок получит столько баллов, сколько стоит строка. Если не угадал, нажми «Мимо». Цены ответов игровые.</p>');return
  }
  if(a==='list'){modal(list(s));return}
  if(a==='resetAsk'){modal('<h2>Начать новую партию?</h2><p>Сбросятся все пять игр и общий счёт.</p>'+btn('reset','Сбросить счёт и начать','gold'));return}
@@ -168,21 +183,25 @@ async function start(){
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
  if(!host){
-  game=create(d);
+  game=create(d,'snow-evening:v1',false);
   try{room=sessionStorage.getItem('snow-room');if(!valid(room)){room=makeKey();sessionStorage.setItem('snow-room',room)}}catch{room=makeKey()}
-  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room;
+  tvLink=location.origin+location.pathname+'?v=5#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
+  game=create(d,'snow-evening:host:'+room);
   root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Подключаемся к игре. Оставьте страницу с QR-кодом открытой на большом экране.</p></section>';
  }
  updateBar();
  link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
- setInterval(()=>{if(!host&&game.tick())publish();countdown()},100);
- setInterval(retryCommand,650);
- setInterval(()=>{if(host)sync();else if(connected)publish()},2200);
+ if(host)setTimeout(initialize,3500);
+ setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
+ setInterval(()=>{
+  if(host){if(initialized)publish();else link.broadcast({kind:'hello'})}
+  updateBar();
+ },1400);
  document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden){keepAwake();if(host)sync();else publish()}
+  if(!document.hidden){keepAwake();if(host){link.broadcast({kind:'hello'});publish()}}
  });
  window.addEventListener('pagehide',e=>{if(!e.persisted)link.close()});
  keepAwake();

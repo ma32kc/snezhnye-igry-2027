@@ -6,8 +6,7 @@ export const catId=(d,i)=>d.catOrder[Math.floor(i/10)][i%10];
 export const actor=(d,i)=>i>=10&&i<20?+d.plans.cat[i][3]:-1;
 export const order=(d,k,i)=>Array.from((k==='diff'?d.plans.diff[pairNo(i)]:d.plans.six[i])||'',Number);
 const empty=()=>({moves:[],open:false,hint:false,opts:false,started:false,phase:'ready',left:10000,until:0});
-export function create(data){
- const saveKey='snow-evening:v1';
+export function create(data,saveKey='snow-evening:v1',restorePause=true){
  function fresh(){
   return {rev:0,view:'menu',pos:Object.fromEntries(keys.map(k=>[k,0])),book:{},selected:-1,task:false};
  }
@@ -15,11 +14,14 @@ export function create(data){
  try{
   const prev=JSON.parse(localStorage.getItem(saveKey));
   if(prev&&prev.pos&&prev.book&&Number.isSafeInteger(prev.rev)){
-   s=prev;s.task=false;
-   for(const c of Object.values(s.book)){
-    if(c.until){c.until=0;c.left=Math.max(1000,c.left)}
+   s=prev;
+   if(restorePause){
+    s.task=false;
+    for(const c of Object.values(s.book)){
+     if(c.until){c.until=0;c.left=Math.max(1000,c.left)}
+    }
+    s.rev++;
    }
-   s.rev++;
   }
  }catch{}
  const current=()=>s.book[s.view+':'+s.pos[s.view]];
@@ -125,6 +127,13 @@ export function create(data){
   const c=current();if(!c?.until&&!s.task)return false;
   clockStop(c);s.task=false;persist();return true
  }
- return {execute,snapshot,tick,pause};
+ function exportState(){return structuredClone(s)}
+ function importState(value){
+  if(!value||!value.pos||!value.book||!Number.isSafeInteger(value.rev)||value.rev<s.rev)return false;
+  s=structuredClone(value);
+  try{localStorage.setItem(saveKey,JSON.stringify(s))}catch{}
+  return true;
+ }
+ return {execute,snapshot,tick,pause,exportState,importState};
 }
 

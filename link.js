@@ -1,6 +1,6 @@
 // Browser-only transport. Public MQTT brokers carry opaque authenticated packets.
 // No retained publishes, user credentials, storage or third-party scripts.
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
 const utf8 = new TextEncoder(), text = new TextDecoder();
 const random = n => crypto.getRandomValues(new Uint8Array(n));
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -183,6 +183,12 @@ export function connect({ role, secret, onMessage, onStatus }) {
   function handle(f) {
     if (!f || !/^[0-9a-f]{24}$/.test(f.from) || f.from === id || closed || retired.has(f.from)) return;
     const now = Date.now();
+    // Each encrypted room has its own role-specific topic. Screen snapshots
+    // can arrive before peer negotiation and are safe to apply by revision.
+    if(f.kind==='screen'){
+      onMessage?.(f.body);
+      return;
+    }
     if (f.kind === 'ping') {
       if (!/^[0-9a-f]{24}$/.test(f.challenge)) return;
       // Start a reloaded peer at the earliest message still awaiting a receipt.
@@ -307,6 +313,11 @@ export function connect({ role, secret, onMessage, onStatus }) {
     document.addEventListener('visibilitychange', visibility);
   });
   return {
+    broadcast(obj){
+      if(closed||!available())return false;
+      transmit({kind:'screen',body:obj}).catch(()=>{});
+      return true;
+    },
     direct(obj) {
       if (closed || !peer || !available()) return false;
       transmit({kind:'direct',to:peer,body:obj}).catch(()=>{});
