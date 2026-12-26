@@ -1,4 +1,4 @@
-import {connect} from './link.js?v=3';
+import {connect} from './link.js?v=4';
 import {create,pairNo,titles} from './engine.js';
 import {html,btn,list} from './view.js';
 const $=id=>document.getElementById(id);
@@ -7,7 +7,9 @@ let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const readKey=x=>Uint8Array.from(atob(x.replaceAll('-','+').replaceAll('_','/')+'='),v=>v.charCodeAt(0));
-let d,s,game,link,connected=false,paired=false,pending=false,clockEnd=0,wake,toastId,checkId,tvLink;
+let d,s,game,link,connected=false,paired=false,pending=false,clockEnd=0,wake,toastId,tvLink;
+const completed=new Map();
+function clearPending(){pending=false;document.body.classList.remove('pending')}
 function notify(msg){
  clearTimeout(toastId);$('toast').hidden=false;$('toast').textContent=msg;toastId=setTimeout(()=>$('toast').hidden=true,2400)
 }
@@ -71,21 +73,28 @@ function setState(v){
  const same=s&&v.rev===s.rev;
  s=v;
  clockEnd=Date.now()+Math.max(0,v.c.until-v.now);
- pending=false;document.body.classList.remove('pending');
  if(!same||!root.dataset.page)render()
 }
-function publish(){
+function publish(ack){
  const snapshot=game.snapshot();
  setState(snapshot);
- if(connected)link.send({state:snapshot});
+ if(connected)link.direct({state:snapshot,ack});
 }
-function sync(){if(connected)link.send({ask:true})}
+function sync(){if(connected)link.direct({ask:true})}
 function receive(msg){
- if(host){if(msg.state)setState(msg.state);return}
+ if(host){
+  if(msg.state)setState(msg.state);
+  if(pending&&msg.ack===pending.id){clearPending();$('toast').hidden=true}
+  return
+ }
  if(msg.ask)return publish();
- if(typeof msg.a!=='string')return;
- if(!game.tick()&&msg.rev===game.snapshot().rev)game.execute(msg.a,msg.v);
- publish();
+ if(typeof msg.a!=='string'||typeof msg.id!=='string')return;
+ if(!completed.has(msg.id)){
+  if(!game.tick()&&msg.rev===game.snapshot().rev)game.execute(msg.a,msg.v);
+  completed.set(msg.id,true);
+  if(completed.size>256)completed.delete(completed.keys().next().value);
+ }
+ publish(msg.id);
 }
 function onStatus(ok){
  connected=ok;updateBar();
@@ -96,17 +105,20 @@ function onStatus(ok){
    publish()
   }else sync()
  }else{
-  pending=false;document.body.classList.remove('pending');
   if(!host&&game.pause())publish()
  }
 }
 function command(a,v){
  if(!host||!connected||!s){notify('Нет связи с телевизором');return}
  if(pending)return;
- pending=true;document.body.classList.add('pending');
- link.send({a,v,rev:s.rev});
- clearTimeout(checkId);
- checkId=setTimeout(()=>{if(pending){sync();notify('Ждём подтверждения от телевизора…')}},2400);
+ pending={a,v,rev:s.rev,id:makeKey(),since:Date.now()};
+ document.body.classList.add('pending');
+ link.direct(pending);
+}
+function retryCommand(){
+ if(!host||!pending)return;
+ if(Date.now()-pending.since>10000){clearPending();sync();notify('Команда не подтверждена. Проверьте ТВ и нажмите ещё раз.');return}
+ if(connected)link.direct(pending);
 }
 function selectedPhoto(svg,e){
  if(!host||s?.k!=='diff'||!svg.hasAttribute('data-photo'))return;
@@ -167,7 +179,8 @@ async function start(){
  updateBar();
  link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
  setInterval(()=>{if(!host&&game.tick())publish();countdown()},100);
- setInterval(()=>{if(host&&(!s||pending))sync()},4500);
+ setInterval(retryCommand,650);
+ setInterval(()=>{if(host)sync();else if(connected)publish()},2200);
  document.addEventListener('visibilitychange',()=>{
   if(!document.hidden){keepAwake();if(host)sync();else publish()}
  });

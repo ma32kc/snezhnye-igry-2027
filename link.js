@@ -192,6 +192,13 @@ export function connect({ role, secret, onMessage, onStatus }) {
       return;
     }
     if (f.to !== id) return;
+    // Interactive game commands are independently retried by the application.
+    // They never wait for an earlier missing transport sequence number.
+    if (f.kind === 'direct' && peer === f.from) {
+      lastProof = now;
+      onMessage?.(f.body);
+      return;
+    }
     if (f.kind === 'pong') {
       if (!probes.has(f.challenge) || now - probes.get(f.challenge) > PROBE_TTL) return;
       const stamp = Number.isSafeInteger(f.started) ? f.started : 0;
@@ -300,6 +307,11 @@ export function connect({ role, secret, onMessage, onStatus }) {
     document.addEventListener('visibilitychange', visibility);
   });
   return {
+    direct(obj) {
+      if (closed || !peer || !available()) return false;
+      transmit({kind:'direct',to:peer,body:obj}).catch(()=>{});
+      return true;
+    },
     send(obj) {
       if (closed || pending.size >= 256) return false;
       const json = JSON.stringify(obj);
