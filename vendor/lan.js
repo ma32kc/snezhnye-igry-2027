@@ -906,12 +906,28 @@ function connectLan({ role, secret, onMessage, onStatus }) {
       pending = obj;
     }
   }
+  let lastPacket = 0, opened = 0, probe = 0;
+  function reconnect() {
+    if (closed) return;
+    clearTimeout(retry);
+    const old = socket;
+    socket = null;
+    old?.close();
+    status(false);
+    start();
+  }
   function start() {
     if (closed) return;
-    socket = new WebSocket(address);
-    socket.binaryType = "arraybuffer";
-    socket.onopen = () => flush();
-    socket.onmessage = (event) => {
+    const ws = socket = new WebSocket(address);
+    opened = lastPacket = Date.now();
+    probe = 0;
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => {
+      if (socket === ws) flush();
+    };
+    ws.onmessage = (event) => {
+      if (socket !== ws || closed) return;
+      lastPacket = Date.now();
       if (typeof event.data === "string") {
         try {
           const control = JSON.parse(event.data);
@@ -920,22 +936,62 @@ function connectLan({ role, secret, onMessage, onStatus }) {
         }
         return;
       }
+      let msg;
       try {
         const bytes = new Uint8Array(event.data);
         const plain = gcm(raw, bytes.subarray(0, 12), encode(other)).decrypt(bytes.subarray(12));
-        onMessage(JSON.parse(decode(plain)));
+        msg = JSON.parse(decode(plain));
       } catch {
+        return;
       }
+      if (msg.kind === "ping") {
+        pending = { kind: "pong", id: msg.id };
+        flush();
+        return;
+      }
+      if (msg.kind === "pong") {
+        if (msg.id === probe) probe = 0;
+        return;
+      }
+      onMessage(msg);
     };
-    socket.onclose = (event) => {
+    ws.onclose = (event) => {
+      if (socket !== ws) return;
       status(false);
       if (event.code === 4001) closed = true;
-      if (!closed) retry = setTimeout(start, 700);
+      if (!closed) retry = setTimeout(start, 350);
     };
-    socket.onerror = () => socket.close();
+    ws.onerror = () => ws.close();
   }
+  const check = () => {
+    if (closed || document.hidden) return;
+    if (socket?.readyState === WebSocket.CONNECTING) {
+      if (Date.now() - opened > 8e3) reconnect();
+      return;
+    }
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const idle = Date.now() - lastPacket;
+    if ((linked || role === "host") && idle > (linked ? 5200 : 1e4)) {
+      reconnect();
+      return;
+    }
+    if (!linked && !probe) return;
+    if (probe && Date.now() - probe > (role === "host" ? 1700 : 3600)) {
+      reconnect();
+      return;
+    }
+    if (!probe && !pending) {
+      probe = Date.now();
+      pending = { kind: "ping", id: probe };
+      flush();
+    }
+  };
+  const timer = setInterval(check, 900);
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("online", reconnect);
   start();
   return {
+    reconnect,
     broadcast(obj) {
       if (closed) return false;
       pending = obj;
@@ -945,6 +1001,9 @@ function connectLan({ role, secret, onMessage, onStatus }) {
     close() {
       closed = true;
       clearTimeout(retry);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", reconnect);
       socket?.close();
       status(false);
     }

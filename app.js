@@ -16,7 +16,8 @@ function connect(opts){
  const routes=[connectHttp({...opts,relay,onStatus:report(0)}),connectMqtt({...opts,onStatus:report(1)})];
  return {broadcast(obj){for(const route of routes)route.broadcast(obj)},close(){for(const route of routes)route.close()}};
 }
-const pageUrl=()=>location.origin+location.pathname+'?v=10'+(lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
+const phoneOrigin=location.hostname==='127.0.0.1'&&/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
+const pageUrl=()=>(phoneOrigin||location.origin)+location.pathname+'?v=11'+(phoneOrigin||lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -42,11 +43,14 @@ function splash(error){
 }
 let assetKey;const assets=new Map();let loadingCard='';
 async function decryptFile(path){
- const raw=await fetch(path);
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),9000);
+ try{
+ const raw=await fetch(path,{signal:controller.signal});
  if(!raw.ok)throw Error('pack');
  const file=await raw.arrayBuffer();
  if(lan)return decryptLanPack(k,file);
  return crypto.subtle.decrypt({name:'AES-GCM',iv:file.slice(0,12)},assetKey,file.slice(12));
+ }finally{clearTimeout(timeout)}
 }
 async function load(){
  if(!lan)assetKey=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
@@ -79,22 +83,26 @@ async function keepAwake(){
  try{wake=await navigator.wakeLock.request('screen')}catch{}
 }
 function updateBar(){
- const fresh=host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000;
+ const fresh=connected&&(host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000);
  const caughtUp=ackRev>=(s?.rev??0)||Date.now()-changedAt<2200;
- status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?'Ожидание обновления…':'Ожидание пульта…');
+ status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?(connected?'Синхронизация…':'Восстанавливаем связь с пультом…'):'Ожидание пульта…');
  status.classList.toggle('ready',fresh&&(!host||caughtUp))
 }
 function render(reset=false){
  if(!host&&!paired){root.innerHTML=pair();return}
  if(!s)return;
  const page=s.k+':'+s.i,old=root.dataset.page;
+ if(s.k==='diff'&&pairNo(s.i)>=0){
+  const n=13+pairNo(s.i)*3;
+  for(const id of [n,...(host?[]:[n+1]),...(n<40?[n+3]:[])])asset(id).catch(()=>{});
+ }
  const need=requiredMedia().filter(i=>!d.media[i]);
  if(need.length){
   const token=page+':'+s.rev;
   if(loadingCard!==token){
    loadingCard=token;
    root.innerHTML='<section class="loading"><h1>Загружаем картинку…</h1><p>Таймер начнётся после появления изображения.</p></section>';
-   Promise.all(need.map(asset)).then(()=>{if(loadingCard===token){loadingCard='';render(true)}}).catch(()=>{if(loadingCard===token){loadingCard='';setTimeout(()=>render(),1000)}});
+   Promise.all(need.map(asset)).then(()=>{if(loadingCard===token){loadingCard='';render(true);if(!host&&currentSender)acknowledgeDisplay({sender:currentSender,state:s})}}).catch(()=>{if(loadingCard===token){loadingCard='';setTimeout(()=>render(),1000)}});
   }
   return;
  }
@@ -124,7 +132,7 @@ function setState(v,replace=false){
  if(!same||!root.dataset.page)render()
 }
 function publish(force=false){
- if(!host||!initialized||document.hidden)return;
+ if(!host||!initialized)return;
  const snapshot=game.snapshot();
  setState(snapshot);
  link?.broadcast({kind:'state',sender:screenId,started:screenTime,state:snapshot,book:game.exportState(),force});
@@ -138,6 +146,7 @@ function initialize(){
 function acknowledgeDisplay(msg){
  const rev=msg.state.rev,sender=msg.sender;
  const ack=()=>link.broadcast({kind:'ack',sender,rev,displayed:true});
+ if(loadingCard)return;
  if(!msg.state.c.awaitScreen){ack();return}
  if(displayedRev===rev){ack();return}
  if(displayCheck===rev||document.hidden)return;
@@ -225,7 +234,7 @@ document.addEventListener('click',async e=>{
   currentSender=null;currentSenderTime=0;displayCheck=null;displayedRev=-1;
   link.broadcast({kind:'request-state'});notify('Запрашиваем текущее состояние у телефона');return
  }
- if(a==='refreshTV'&&host){if(initialized){publish(true);notify('Обновление отправлено на ТВ')}return}
+ if(a==='refreshTV'&&host){if(initialized){if(!connected||Date.now()-lastAck>2500)link.reconnect?.();publish(true);notify('Обновление отправлено на ТВ')}return}
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
  try{sessionStorage.setItem('snow-room-v10'+(relay||''),room)}catch{}
@@ -265,12 +274,12 @@ async function start(){
  link.broadcast(host?{kind:'hello'}:{kind:'seed',book:game.exportState()});
  setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
  setInterval(()=>{
-  if(host){if(initialized)publish();else link.broadcast({kind:'hello'})}
-  else if(paired&&Date.now()-lastScreen>4500)link.broadcast({kind:'request-state'});
+  if(host){if(document.hidden)return;if(initialized)publish();else link.broadcast({kind:'hello'})}
+  else if(paired&&Date.now()-lastScreen>1800)link.broadcast({kind:'request-state'});
   updateBar();
- },1400);
+ },900);
  document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden){keepAwake();if(host){screenTime=Date.now();link.broadcast({kind:'hello'});publish()}}
+  if(!document.hidden){keepAwake();if(!host)link.broadcast({kind:'request-state'});if(host){screenTime=Date.now();link.broadcast({kind:'hello'});publish()}}
  });
  window.addEventListener('pagehide',e=>{if(!e.persisted)link.close()});
  keepAwake();
