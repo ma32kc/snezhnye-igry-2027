@@ -13,7 +13,7 @@ export function setupMusic(host,send,notify){
   'Шествие фонариков','Заснеженные крыши','Вальс у моря','Новогодний огонёк',
   'Бумажные звёзды','Зимний закат','Хрустальный лес','Маскарад','Город в огнях',
   'Фокстрот конфетти','Праздничный салют'
- ].slice(0,12).map((name,i)=>({name,url:'./music/'+i+'.mp3'}));
+ ].map((name,i)=>({name,url:'./music/'+i+'.mp3'})).filter((_,i)=>i!==25);
  const player=host?null:new Audio();
  let tracks=builtins,index=0,local=[],fails=0,attempt=0;
  const historyKey='snow-music-13';
@@ -28,7 +28,7 @@ export function setupMusic(host,send,notify){
   return options[Math.floor(Math.random()*options.length)];
  }
  index=next();
- let state={count:tracks.length,playing:false,title:tracks[index].name,volume:22,blocked:false};
+ let state={count:tracks.length-played.size,playing:false,title:tracks[index].name,volume:22,blocked:false};
  const panel=document.createElement('dialog'),button=document.createElement('button');
  button.className='ghost soundBtn';button.title='Музыка';button.setAttribute('aria-label','Музыка');
  document.querySelector('#status').before(button);document.body.append(panel);

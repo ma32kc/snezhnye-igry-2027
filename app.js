@@ -1,4 +1,4 @@
-import {setupMusic} from './music.js?v=13';
+import {setupMusic} from './music.js?v=14';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
 import {connectLan,decryptLanPack} from './vendor/lan.js';
@@ -249,7 +249,7 @@ document.addEventListener('click',async e=>{
   if(pop.open)pop.close();
   link?.close();room=makeKey();connected=false;
   link=desktopLink();
-  child.location.replace(location.origin+location.pathname+'?play=rtc13#k='+k+'&r='+room+'&desk=1');
+  child.location.replace(location.origin+location.pathname+'?play=rtc14#k='+k+'&r='+room+'&desk=1');
   return
  }
  if(rtc&&a==='camera'){
@@ -314,7 +314,7 @@ function showCode(code){
   root.innerHTML='<section class="reply"><div class="tag">Шаг 2 из 2</div><h2>Ответ для компьютера</h2><p>На компьютере нажми «Сканировать ответ» и покажи этот код камере.</p>'+qrSvg(code)+'<button data-a="copyCode" class="gold">Скопировать код</button><p>Без камеры передай текст на компьютер и нажми там «Вставить код».</p><textarea id="reply" readonly></textarea></section>';
   $('reply').value=code;
  }else{
-  tvLink=location.origin+location.pathname+'?play=rtc13#k='+k+'&r='+room+'&o='+code;
+  tvLink=location.origin+location.pathname+'?play=rtc14#k='+k+'&r='+room+'&o='+code;
   render();
  }
 }
