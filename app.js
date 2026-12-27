@@ -1,4 +1,4 @@
-import {connectCloud} from './cloud.js?v=15';
+import {connectCloud} from './cloud.js?v=16';
 import {setupMusic} from './music.js?v=14';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
@@ -18,6 +18,8 @@ let cloud=rtc&&!room,cloudStatus='';
 const mode=query.get('mode');
 function report(state){
  cloudStatus=state;
+ const help=$('networkHelp');
+ if(help)help.hidden=state!=='network';
  if(state==='replaced'){
   modal('<h2>Открыта другая вкладка</h2><p>Игра продолжается там. Если нужна именно эта вкладка, верни управление.</p>'+btn('restart','Вернуть управление','gold'));
  }
@@ -83,7 +85,7 @@ function requiredMedia(){
  return [];
 }
 function pair(){
- if(cloud)return '<section class="loading"><div class="tag">Экран для игры</div><h1>Ждём пульт</h1><p>Открой эту же ссылку на телефоне и выбери «Пульт на телефоне». Подключение произойдёт автоматически.</p><div class="roles">'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере','ghost')+btn('switch','Сменить режим','ghost')+'</div></section>';
+ if(cloud)return '<section class="loading"><div class="tag">Экран для игры</div><h1>Ждём пульт</h1><p>Открой ссылку на телефоне и выбери «Пульт на телефоне». Подключение автоматическое, без кодов.</p><div class="roles">'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере','ghost')+btn('switch','Сменить режим','ghost')+'</div></section>';
 
  if(rtc){
   if(!tvLink)return '<section class="loading"><h2>Готовим QR-код…</h2></section>';
@@ -100,7 +102,7 @@ async function keepAwake(){
 function updateBar(){
  if(cloud&&!connected){
   status.classList.remove('ready');
-  status.textContent=cloudStatus==='replaced'?'Другая вкладка':cloudStatus==='network'?'Нет связи с сервисом':host?'Ждём экран':'Ждём пульт';
+  status.textContent=cloudStatus==='replaced'?'Другая вкладка':cloudStatus==='network'?'Пробуем резервную связь…':host?'Ждём экран':'Ждём пульт';
   return
  }
 
@@ -113,6 +115,7 @@ function updateBar(){
  const fresh=connected&&(host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000);
  const caughtUp=ackRev>=(s?.rev??0)||Date.now()-changedAt<2200;
  status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?(connected?'Синхронизация…':'Восстанавливаем связь с пультом…'):'Ожидание пульта…');
+ if(cloudStatus==='backup'&&fresh&&(!host||caughtUp))status.textContent=host?'ТВ на связи · резерв':'Пульт подключён · резерв';
  status.classList.toggle('ready',fresh&&(!host||caughtUp))
 }
 function render(reset=false){
@@ -363,7 +366,7 @@ async function start(){
  if(cloud){
   if(!['tv','host'].includes(mode)){chooseRole();return}
   host=mode==='host';room='family-cloud';
-  tvLink=location.origin+location.pathname+'?play=family#k='+k+'&mode=host';
+  tvLink=location.origin+location.pathname+'?play=family16#k='+k+'&mode=host';
  }
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
@@ -381,7 +384,7 @@ async function start(){
  }
  updateBar();
  if(cloud){
-  if(host)root.querySelector('section').insertAdjacentHTML('beforeend',btn('switch','Сменить режим','ghost'));
+  if(host)root.querySelector('section').insertAdjacentHTML('beforeend','<p hidden id="networkHelp">Основной сервис недоступен. Если связь не появится, переключи телефон с Wi-Fi на мобильный интернет или обратно. Оставь экран игры открытым.</p>'+btn('restart','Переподключиться','gold')+btn('switch','Сменить режим','ghost'));
   link=await connectCloud({host,secret:k,receive,onStatus,report});
  }else if(rtc){
   if(host)$('hosttools').hidden=true;

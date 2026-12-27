@@ -1,3 +1,4 @@
+import {connect as sockets} from './link.js?v=16';
 const endpoint='https://snow-remote-7wk29.goodolive4096.chatgpt.site/sync';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const bytes=n=>crypto.getRandomValues(new Uint8Array(n));
@@ -20,6 +21,65 @@ export async function connectCloud({host,secret,receive,onStatus,report}){
  let seq=0,seen=0,peer='',active=false,closed=false,claim=true,busy=false,dirty=true;
  let failures=0,lastWrite=0,lastGood=Date.now(),timer,serial=0,musicSeen=0;
  const box={};
+ let backup,backupSend,backupTimer,liveUntil=0,backupReady=false,backupPeer='',backSeq=0,backSeen=0;
+ const backupSecret=btoa(String.fromCharCode(...await hash('snow-backup-v1:'+secret))).replaceAll('+','-').replaceAll('/','_').slice(0,43);
+ function emit(){
+  if(!backupReady||closed)return;
+  if(box.state)box.state.state.now=Date.now();
+  backup.direct({client,seq:++backSeq,to:backupPeer,data:box});
+ }
+ function nudge(){
+  if(!backupReady||closed)return;
+  clearTimeout(backupSend);backupSend=setTimeout(emit,10)
+ }
+ function fallback(){
+  if(backup||closed)return;
+  backup=sockets({role,secret:backupSecret,onStatus:ok=>{
+   backupReady=ok;if(ok)nudge()
+  },onMessage:frame=>{
+   if(closed||!frame?.client||!frame.data)return;
+   if(backupPeer!==frame.client){
+    backupPeer=frame.client;backSeen=0;nudge()
+   }
+   if(frame.seq<=backSeen)return;
+   backSeen=frame.seq;
+   if(frame.to!==client){nudge();return}
+   liveUntil=Date.now()+6500;
+   if(primaryUntil>Date.now())return;
+   deliver(frame.data,frame.client,'backup')
+  }});
+  backupTimer=setInterval(emit,1500)
+ }
+ function stopBackup(){
+  clearInterval(backupTimer);clearTimeout(backupSend);
+  backup?.close();backup=null;backupReady=false;backupPeer='';liveUntil=0;
+ }
+ let primaryUntil=0,source='';
+ function unavailable(why){
+  fallback();
+  if(liveUntil>Date.now()){
+   if(!active)nudge();
+   return
+  }
+  status(false);report(why)
+ }
+ function deliver(data,id,path){
+  if(source!==id){musicSeen=0;lastForce=0;source=id}
+  status(true);report(path);
+  if(host){
+   if(data.seed)receive(data.seed);
+   if(data.musicState)receive(data.musicState);
+   if(data.ack)receive(data.ack);
+  }else{
+   if(data.state){
+    const m=data.state;
+    receive({...m,force:m.forceId>lastForce});
+    lastForce=Math.max(lastForce,m.forceId);
+   }
+   for(const cmd of data.musicCmd||[])if(cmd.id>musicSeen){musicSeen=cmd.id;receive(cmd)}
+  }
+ }
+ const startup=setTimeout(()=>{if(!active)fallback()},1800);
  function status(ok){
   if(active!==ok){active=ok;onStatus(ok)}
  }
@@ -45,7 +105,7 @@ export async function connectCloud({host,secret,receive,onStatus,report}){
    if(prev&&JSON.stringify(prev)===JSON.stringify(msg))return true;
    box[type]=msg;
   }
-  dirty=true;schedule(5);return true
+  dirty=true;nudge();schedule(5);return true
  }
  let lastForce=0;
  async function exchange(){
@@ -63,13 +123,13 @@ export async function connectCloud({host,secret,receive,onStatus,report}){
    const result=await res.json();
    if(closed)return;
    if(result.replaced){
-    closed=true;status(false);report('replaced');return
+    closed=true;stopBackup();status(false);report('replaced');return
    }
    if(write){lastWrite=Date.now();claim=false}
    failures=0;lastGood=Date.now();
    const row=result.other;
    if(!row||result.age>7000){
-    status(false);report('waiting');return
+    unavailable('waiting');return
    }
    if(!row.packet)return;
    const data=await open(row);
@@ -77,34 +137,24 @@ export async function connectCloud({host,secret,receive,onStatus,report}){
    if(peer!==row.client){
     peer=row.client;seen=0;musicSeen=0;lastForce=0;dirty=true;
     delete box.musicCmd;delete box.ack;
-    if(active)status(false);
+    if(active&&liveUntil<Date.now())status(false);
    }
    seen=row.seq;
    if(data.to!==client){dirty=true;return}
-   status(true);report('ok');
-   if(host){
-    if(data.seed)receive(data.seed);
-    if(data.musicState)receive(data.musicState);
-    if(data.ack)receive(data.ack);
-   }else{
-    if(data.state){
-     const m=data.state;
-     receive({...m,force:m.forceId>lastForce,state:{...m.state,now:m.state.now+Math.max(0,result.age)}});
-     lastForce=Math.max(lastForce,m.forceId);
-    }
-    for(const cmd of data.musicCmd||[])if(cmd.id>musicSeen){musicSeen=cmd.id;receive(cmd)}
-   }
+   primaryUntil=Date.now()+3900;
+   if(data.state)data.state.state.now+=Math.max(0,result.age);
+   deliver(data,row.client,'ok');
   }catch{
-   failures++;dirty=true;
-   if(Date.now()-lastGood>5500){status(false);report('network')}
+   failures++;dirty=true;fallback();
+   if(Date.now()-lastGood>5500){unavailable('network')}
   }finally{
    clearTimeout(deadline);busy=false;
    schedule(failures?Math.min(3000,350*failures):dirty?10:active?320:600)
   }
  }
- const wake=()=>{dirty=true;schedule()};
+ const wake=()=>{dirty=true;nudge();schedule()};
  window.addEventListener('online',wake);
  document.addEventListener('visibilitychange',wake);
  schedule();
- return {broadcast,reconnect:wake,close(){closed=true;clearTimeout(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake)}}
+ return {broadcast,reconnect:wake,close(){closed=true;clearTimeout(startup);stopBackup();clearTimeout(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake)}}
 }
