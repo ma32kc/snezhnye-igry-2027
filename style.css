@@ -212,3 +212,15 @@ dialog #pair p{color:var(--ink)}
  .host .gameName b{font-size:1.28rem}
 }
 
+#pair .welcome h1{font-size:clamp(2.6rem,5vw,5rem);margin:.55em 0}
+#pair p+p{margin-top:.7em}
+#pair .pairBtns{margin-top:1.2rem}
+#pair .scan{padding:1rem;max-width:min(76vh,540px)}
+.scan button{margin-top:.7rem;font-size:.86rem}
+.reply{max-width:440px;margin:1rem auto;display:grid;gap:.8rem;text-align:center;padding:0 .4rem}
+.reply h2{font-size:1.6rem}
+.reply .qr{width:min(100%,52vh);margin:auto}
+.reply p{font-size:.94rem}
+textarea{width:100%;height:5rem;resize:vertical;border-radius:.65rem;border:1px solid var(--line);font-size:16px;padding:.7rem}
+dialog video{display:block;width:100%;border-radius:.7rem;background:var(--ink);max-height:48vh}
+#pairNote{color:var(--gold)}

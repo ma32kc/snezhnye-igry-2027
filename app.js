@@ -1,5 +1,4 @@
-import {connect as connectMqtt} from './link.js?v=9';
-import {connectHttp} from './http-link.js?v=9';
+import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
 import {connectLan,decryptLanPack} from './vendor/lan.js';
 import {create,pairNo,catId,titles} from './engine.js?v=9';
 import {html,btn,list} from './view.js?v=6';
@@ -8,16 +7,9 @@ const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams
 const relayParam=new URLSearchParams(location.search).get('relay');
 const relay=/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
 const lan=(location.protocol==='http:'&&/^(127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname))||(/^[a-z0-9-]+\.trycloudflare\.com$/.test(location.hostname)&&new URLSearchParams(location.search).get('direct')==='1');
-function connect(opts){
- if(lan)return connectLan(opts);
- if(!relay)return connectMqtt(opts);
- const ready=[false,false];let linked=false;
- const report=i=>up=>{ready[i]=up;const next=ready.some(Boolean);if(next!==linked){linked=next;opts.onStatus(next)}};
- const routes=[connectHttp({...opts,relay,onStatus:report(0)}),connectMqtt({...opts,onStatus:report(1)})];
- return {broadcast(obj){for(const route of routes)route.broadcast(obj)},close(){for(const route of routes)route.close()}};
-}
 const phoneOrigin=location.hostname==='127.0.0.1'&&/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
-const pageUrl=()=>(phoneOrigin||location.origin)+location.pathname+'?v=11'+(phoneOrigin||lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
+const pageUrl=()=>(phoneOrigin||location.origin)+location.pathname+'?v=12'+(phoneOrigin||lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
+const rtc=!lan;
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -75,6 +67,11 @@ function requiredMedia(){
  return [];
 }
 function pair(){
+ if(rtc){
+  if(!tvLink)return '<section class="loading"><h2>Готовим QR-код…</h2></section>';
+  return '<section id="pair"><div class="welcome"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние игры</h1><p>Подключи телефон и компьютер к одной сети Wi-Fi.</p><p><b>1.</b> Отсканируй QR-код телефоном и открой ссылку.</p><p><b>2.</b> Покажи ответный QR-код камере компьютера или вставь код вручную.</p><div class="pairBtns">'+btn('camera','Сканировать ответ','gold')+btn('paste','Вставить код','ghost')+btn('full','⛶','ghost')+'</div><p id="pairNote" role="status"></p></div><div class="scan">'+qrSvg(tvLink)+'<a id="hostLink" href="'+tvLink+'" target="_blank" rel="noopener noreferrer">Открыть пульт в новой вкладке ↗</a>'+btn('copy','Скопировать ссылку')+'</div></section>'
+ }
+
  const qr=window.qrcode(0,'M');qr.addData(tvLink);qr.make();
  return '<section id="pair"><div class="welcome"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние<br>игры</h1><p>Настя, наведи камеру телефона на QR-код. На телефоне откроется пульт, а на этом экране останется игра для всей семьи.</p><div class="pairBtns">'+btn('full','На весь экран','gold')+btn('copy','Скопировать ссылку на пульт','ghost')+'</div></div><div class="scan"><div class="qr">'+qr.createSvgTag({cellSize:6,margin:20,scalable:true})+'</div><a id="hostLink" href="'+tvLink+'" target="_blank" rel="noopener noreferrer">Открыть пульт в новой вкладке ↗</a></div></section>'
 }
@@ -83,6 +80,12 @@ async function keepAwake(){
  try{wake=await navigator.wakeLock.request('screen')}catch{}
 }
 function updateBar(){
+ if(rtc&&!connected){
+  status.classList.remove('ready');
+  status.textContent=paired||initialized?'Связь прервана':host?'Подключение к ТВ':'Ожидание пульта';
+  return
+ }
+
  const fresh=connected&&(host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000);
  const caughtUp=ackRev>=(s?.rev??0)||Date.now()-changedAt<2200;
  status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?(connected?'Синхронизация…':'Восстанавливаем связь с пультом…'):'Ожидание пульта…');
@@ -192,6 +195,13 @@ function receive(msg){
  updateBar();
 }
 function onStatus(ok){
+ if(rtc){
+  if(!ok&&host&&initialized&&game.pause())setState(game.snapshot());
+  if(ok&&pop.open)pop.close();
+  if(ok&&!host){currentSender=null;currentSenderTime=0}
+  if(ok&&host)$('hosttools').hidden=false;
+ }
+
  connected=ok;updateBar();
  if(ok){
   if(host){link.broadcast({kind:'hello'});if(initialized)publish()}
@@ -200,6 +210,7 @@ function onStatus(ok){
 }
 function command(a,v){
  if(!host||!initialized||!s)return;
+ if(rtc&&!connected){rtcError('lost');return}
  hostTouched=true;
  game.tick();
  game.execute(a,v);
@@ -229,6 +240,22 @@ document.addEventListener('click',async e=>{
  if(a==='copy'){
   try{await navigator.clipboard.writeText(tvLink);notify('Ссылка на пульт скопирована')}catch{notify('Скопируйте адрес ссылки под QR-кодом')};return
  }
+ if(rtc&&a==='camera'){
+  modal('<h2>Покажи QR-код с телефона</h2><p>Держи телефон перед камерой так, чтобы код целиком помещался в кадр.</p><video autoplay playsinline muted></video>'+btn('paste','Вставить код вручную'));
+  scan(pop.querySelector('video'),acceptCode).catch(()=>{if(pop.querySelector('video')&&pop.open)pasteCode('Камера недоступна. Можно передать код текстом.')});return
+ }
+ if(rtc&&a==='paste'){pasteCode();return}
+ if(rtc&&a==='accept'){acceptCode($('answer').value);return}
+ if(rtc&&a==='copyCode'){
+  const field=$('reply');
+  try{await navigator.clipboard.writeText(field.value);notify('Код скопирован')}catch{field.focus();field.select();notify('Скопируй выделенный код')}
+  return
+ }
+ if(rtc&&a==='pair'){
+  modal('<h2>Подключить пульт заново?</h2><p>Счёт сохранится. Открой новый QR-код на телефоне и передай ответ компьютеру.</p>'+btn('restart','Новый QR-код','gold'));return
+ }
+ if(rtc&&a==='restart'){location.reload();return}
+ if(rtc&&a==='refreshTV'&&!connected){rtcError('lost');return}
  if(a==='pair'){modal(pair()+btn('newPair','Создать новый QR-код','gold'));return}
  if(a==='resync'&&!host){
   currentSender=null;currentSenderTime=0;displayCheck=null;displayedRev=-1;
@@ -238,9 +265,9 @@ document.addEventListener('click',async e=>{
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
  try{sessionStorage.setItem('snow-room-v10'+(relay||''),room)}catch{}
-  tvLink=pageUrl()+'#k='+k+'&r='+room;
+  tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
-  link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
+  link=connectLan({role:'tv',secret:room,onMessage:receive,onStatus});
   link.broadcast({kind:'seed',book:game.exportState()});
   modal(pair()+btn('newPair','Создать новый QR-код','gold'));
   return
@@ -254,14 +281,39 @@ document.addEventListener('click',async e=>{
  if(pop.open)pop.close();
  command(a,a==='enter'?v:v===undefined?null:Number(v))
 });
+function pasteCode(note=''){
+ modal('<h2>Ответ с телефона</h2><p>'+note+' На телефоне нажми «Скопировать код». Передай текст на компьютер через общий буфер обмена или личные сообщения.</p><textarea id="answer" placeholder="NY1.…" spellcheck="false"></textarea>'+btn('accept','Подключить пульт','gold'));
+ $('answer').focus();
+}
+async function acceptCode(value){
+ try{
+  await link.accept(value);
+  if(pop.open)pop.close();
+  if($('pairNote'))$('pairNote').textContent='Код принят. Устанавливаем прямую связь…';
+ }catch{pasteCode('Код не подошёл. Скопируй ответ целиком с текущего экрана телефона.')}
+}
+function rtcError(reason){
+ if(connected)return;
+ const note=reason==='network'?'Проверь, что оба устройства в одной обычной сети Wi-Fi. Гостевая сеть или VPN могут мешать прямой связи.':reason==='lost'?'Прямая связь прервалась.':'Не удалось прочитать данные подключения.';
+ modal('<h2>Подключиться заново</h2><p>'+note+'</p><p>'+(host?'На компьютере открой новый QR-код и отсканируй его телефоном.':'Создай новый QR-код и ещё раз подключи телефон. Счёт на компьютере сохранится.')+'</p>'+(host?'':btn('restart','Новый QR-код','gold')));
+}
+function showCode(code){
+ if(host){
+  root.innerHTML='<section class="reply"><div class="tag">Шаг 2 из 2</div><h2>Ответ для компьютера</h2><p>На компьютере нажми «Сканировать ответ» и покажи этот код камере.</p>'+qrSvg(code)+'<button data-a="copyCode" class="gold">Скопировать код</button><p>Без камеры передай текст на компьютер и нажми там «Вставить код».</p><textarea id="reply" readonly></textarea></section>';
+  $('reply').value=code;
+ }else{
+  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room+'&o='+code;
+  render();
+ }
+}
 async function start(){
  if(!valid(k)||host&&!valid(room)){splash(false);return}
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
  if(!host){
-  game=create(d,'snow-evening:v1',false);
-  try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
-  tvLink=pageUrl()+'#k='+k+'&r='+room;
+  game=create(d,'snow-evening:v1',rtc);
+  if(rtc)room=makeKey();else try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('resync','Обновить экран','ghost')+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
@@ -270,9 +322,13 @@ async function start(){
   root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Подключаемся к игре. Оставьте страницу с QR-кодом открытой на большом экране.</p></section>';
  }
  updateBar();
- link=connect({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
+ if(rtc){
+  if(host)$('hosttools').hidden=true;
+  if(!window.RTCPeerConnection){modal('<h2>Нужен браузер с WebRTC</h2><p>Открой ссылку в Chrome или Safari.</p>');return}
+  link=direct({host,room,offer:query.get('o'),onMessage:receive,onStatus,onCode:showCode,onError:rtcError});
+ }else link=connectLan({role:host?'host':'tv',secret:room,onMessage:receive,onStatus});
  link.broadcast(host?{kind:'hello'}:{kind:'seed',book:game.exportState()});
- setInterval(()=>{if(host&&initialized&&game.tick())publish();countdown()},100);
+ setInterval(()=>{if(host&&initialized&&(!rtc||connected)&&game.tick())publish();countdown()},100);
  setInterval(()=>{
   if(host){if(document.hidden)return;if(initialized)publish();else link.broadcast({kind:'hello'})}
   else if(paired&&Date.now()-lastScreen>1800)link.broadcast({kind:'request-state'});
@@ -285,4 +341,5 @@ async function start(){
  keepAwake();
 }
 start().catch(()=>{status.textContent='Не удалось подключиться';notify('Обновите страницу и проверьте интернет')});
+
 
