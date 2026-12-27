@@ -22,6 +22,9 @@ header{margin:auto;min-height:4rem;padding:10px 0;border-bottom:1px solid #fff4d
 .status.ready:before{background:#96e0aa}
 #tvtools button{min-height:2.1rem;padding:.34rem .77rem;font-size:.85rem}
 #tvtools button+button{font-size:1.1rem}
+#hosttools{flex:none}#hosttools button{white-space:nowrap;min-height:32px;padding:5px 8px;font-size:12px}
+.host header{flex-wrap:wrap;gap:6px}.host header .brand{min-width:0;flex:1}.host #status{font-size:12px}
+@media(max-width:365px){.host header .brand{flex:1 0 100%}.host #hosttools{margin-right:auto}}
 main{width:min(100%,1650px);margin:auto}
 h1,h2,p{margin:0;text-wrap:pretty}
 h1,h2{font-family:Georgia,serif;letter-spacing:-.036em;font-weight:700;line-height:1.1;text-wrap:balance}

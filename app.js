@@ -1,19 +1,22 @@
 import {connect as connectMqtt} from './link.js?v=9';
 import {connectHttp} from './http-link.js?v=9';
+import {connectLan,decryptLanPack} from './vendor/lan.js';
 import {create,pairNo,catId,titles} from './engine.js?v=9';
 import {html,btn,list} from './view.js?v=6';
 const $=id=>document.getElementById(id);
 const root=$('root'),status=$('status'),pop=$('modal'),query=new URLSearchParams(location.hash.slice(1));
 const relayParam=new URLSearchParams(location.search).get('relay');
 const relay=/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(relayParam||'')?relayParam:null;
+const lan=(location.protocol==='http:'&&/^(127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname))||(/^[a-z0-9-]+\.trycloudflare\.com$/.test(location.hostname)&&new URLSearchParams(location.search).get('direct')==='1');
 function connect(opts){
+ if(lan)return connectLan(opts);
  if(!relay)return connectMqtt(opts);
  const ready=[false,false];let linked=false;
  const report=i=>up=>{ready[i]=up;const next=ready.some(Boolean);if(next!==linked){linked=next;opts.onStatus(next)}};
  const routes=[connectHttp({...opts,relay,onStatus:report(0)}),connectMqtt({...opts,onStatus:report(1)})];
  return {broadcast(obj){for(const route of routes)route.broadcast(obj)},close(){for(const route of routes)route.close()}};
 }
-const pageUrl=()=>location.origin+location.pathname+'?v=9'+(relay?'&relay='+encodeURIComponent(relay):'');
+const pageUrl=()=>location.origin+location.pathname+'?v=10'+(lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
 let k=query.get('k'),room=query.get('r'),host=!!room;
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -42,10 +45,11 @@ async function decryptFile(path){
  const raw=await fetch(path);
  if(!raw.ok)throw Error('pack');
  const file=await raw.arrayBuffer();
+ if(lan)return decryptLanPack(k,file);
  return crypto.subtle.decrypt({name:'AES-GCM',iv:file.slice(0,12)},assetKey,file.slice(12));
 }
 async function load(){
- assetKey=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
+ if(!lan)assetKey=await crypto.subtle.importKey('raw',readKey(k),'AES-GCM',false,['decrypt']);
  const data=JSON.parse(new TextDecoder().decode(await decryptFile('./pack-meta.bin')));
  data.media=Array(43).fill('');
  return data;
@@ -119,11 +123,11 @@ function setState(v,replace=false){
  clockEnd=Date.now()+Math.max(0,v.c.until-v.now);
  if(!same||!root.dataset.page)render()
 }
-function publish(){
+function publish(force=false){
  if(!host||!initialized||document.hidden)return;
  const snapshot=game.snapshot();
  setState(snapshot);
- link?.broadcast({kind:'state',sender:screenId,started:screenTime,state:snapshot,book:game.exportState()});
+ link?.broadcast({kind:'state',sender:screenId,started:screenTime,state:snapshot,book:game.exportState(),force});
  updateBar();
 }
 function initialize(){
@@ -174,7 +178,7 @@ function receive(msg){
  lastScreen=Date.now();
  if(!paired){paired=true;root.dataset.page='';}
  if(pop.open&&pop.querySelector('#pair'))pop.close();
- setState(msg.state,changedSender);
+ setState(msg.state,changedSender||msg.force===true);
  acknowledgeDisplay(msg);
  updateBar();
 }
@@ -221,9 +225,10 @@ document.addEventListener('click',async e=>{
   currentSender=null;currentSenderTime=0;displayCheck=null;displayedRev=-1;
   link.broadcast({kind:'request-state'});notify('Запрашиваем текущее состояние у телефона');return
  }
+ if(a==='refreshTV'&&host){if(initialized){publish(true);notify('Обновление отправлено на ТВ')}return}
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
- try{sessionStorage.setItem('snow-room-v9'+(relay||''),room)}catch{}
+ try{sessionStorage.setItem('snow-room-v10'+(relay||''),room)}catch{}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connect({role:'tv',secret:room,onMessage:receive,onStatus});
@@ -246,12 +251,13 @@ async function start(){
  try{d=await load()}catch{splash(true);return}
  if(!host){
   game=create(d,'snow-evening:v1',false);
-  try{const storageKey='snow-room-v9'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
   tvLink=pageUrl()+'#k='+k+'&r='+room;
   status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('resync','Обновить экран','ghost')+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
   game=create(d,'snow-evening:host:'+room);
+  status.insertAdjacentHTML('beforebegin','<div id="hosttools">'+btn('refreshTV','Обновить ТВ','ghost','id="refreshTV"')+'</div>');
   root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Подключаемся к игре. Оставьте страницу с QR-кодом открытой на большом экране.</p></section>';
  }
  updateBar();
