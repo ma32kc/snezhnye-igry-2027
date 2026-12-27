@@ -302,7 +302,7 @@ function showCode(code){
   root.innerHTML='<section class="reply"><div class="tag">Шаг 2 из 2</div><h2>Ответ для компьютера</h2><p>На компьютере нажми «Сканировать ответ» и покажи этот код камере.</p>'+qrSvg(code)+'<button data-a="copyCode" class="gold">Скопировать код</button><p>Без камеры передай текст на компьютер и нажми там «Вставить код».</p><textarea id="reply" readonly></textarea></section>';
   $('reply').value=code;
  }else{
-  tvLink=location.origin+location.pathname+'#k='+k+'&r='+room+'&o='+code;
+  tvLink=location.origin+location.pathname+'?play=rtc#k='+k+'&r='+room+'&o='+code;
   render();
  }
 }
@@ -341,5 +341,6 @@ async function start(){
  keepAwake();
 }
 start().catch(()=>{status.textContent='Не удалось подключиться';notify('Обновите страницу и проверьте интернет')});
+
 
 
