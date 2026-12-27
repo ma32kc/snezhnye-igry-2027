@@ -1,7 +1,7 @@
 import {titles,keys,limit,pairNo,catId,actor,order} from './engine.js';
 export const names=['Мама','Папа','Лена','Максим'];
-const desc=['Рисунки, сценки и описания','10 пар · 5 отличий','30 вопросов · 5 вариантов','Ещё 30 вопросов','30 вопросов · 6 строк'];
-const cats=['По рисунку','Без слов','По описанию'];
+const desc=['Рисунки, сценки и письма','10 пар · 5 отличий','30 вопросов · 5 вариантов','Ещё 30 вопросов','30 вопросов · 6 строк'];
+const cats=['По рисунку','Без слов','Кто написал?'];
 const sixGroups=['Новый год','С подвохом','Закончите фразу'];
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const tag=s=>'<div class="tag">'+s+'</div>';
@@ -53,8 +53,8 @@ function quiz(s,d,host){
 }
 function cat(s,d,host){
  const {i,c}=s,m=Math.floor(i/10),n=catId(d,i),a=d.cats[n],p=actor(d,i);
- const ans='<div class="catAns" id="answer"><div class="photos">'+[n+1,...(n===9?[11]:[])].map(j=>'<img alt="'+esc(a.name)+'" src="'+d.media[j]+'">').join('')+'</div><div>'+tag('Правильный ответ')+'<h1>'+esc(a.name)+'</h1><p>'+esc(a.fact)+'</p>'+(!host?answerMark(s):'')+'</div></div>';
- const labels=m===1?'<div class="scene">'+tag('Показывает '+names[p])+'<h1>'+(s.task||host?esc(a.scene):'Кого показывают?')+'</h1>'+(s.task?'<p>Остальные отворачиваются</p>':'')+'</div>':m===0?art(n,d):'<div class="quote">'+tag('Кто это сказал?')+'<h1>«'+esc(a.line)+'»</h1></div>';
+ const ans='<div class="catAns" id="answer"><div class="photos">'+[n+1,...(n===9?[11]:[])].map(j=>'<img alt="'+esc(a.name)+'" src="'+d.media[j]+'">').join('')+'</div><div>'+tag('Правильный ответ')+'<h1>'+esc(a.name)+'</h1><p>'+esc(m===1?a.actFact:m===2?a.letterFact:'Узнали по рисунку?')+'</p>'+(!host?answerMark(s):'')+'</div></div>';
+ const labels=m===1?'<div class="scene">'+tag('Показывает '+names[p])+'<h1>'+(s.task||host?esc(a.scene):'Кого показывают?')+'</h1>'+(s.task?'<p>Остальные отворачиваются</p>':'')+'</div>':m===0?art(n,d):'<div class="quote">'+tag('Письмо Деду Морозу · Кто написал?')+'<h1>«'+esc(a.line)+'»</h1></div>';
  const options=Array.from({length:5},(_,j)=>(n+(j-i%5)*3+20)%10);
  return '<section class="paper cats '+(c.open?'solution':'')+'">'+(c.open?ans:'<div class="catQ">'+labels+(c.opts?'<div class="options">'+options.map(j=>'<b>'+esc(d.cats[j].name)+'</b>').join('')+'</div>':'')+'</div>'+(c.hint?'<p class="why">'+esc(a.hints[m])+'</p>':''))+'</section>'+
  (host?(!c.open?'<p class="only">Только на пульте · '+esc(a.name)+'</p>':'')+(m===1&&!c.open?btn('task',s.task?'Скрыть задание':'Показать задание на ТВ',s.task?'gold':'secondary','id="task"'):'')+winners(s,p)+'<div class="actions">'+reveal(s)+(!c.open?btn('hint',c.hint?'Без подсказки':'Подсказка')+btn('opts',c.opts?'Скрыть варианты':'Варианты'):'')+'</div>':'')
@@ -105,4 +105,5 @@ export function list(s){
  }).join('')+'</div>').join('')
 }
 export {btn};
+
 

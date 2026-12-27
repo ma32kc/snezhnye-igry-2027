@@ -224,3 +224,15 @@ dialog #pair p{color:var(--ink)}
 textarea{width:100%;height:5rem;resize:vertical;border-radius:.65rem;border:1px solid var(--line);font-size:16px;padding:.7rem}
 dialog video{display:block;width:100%;border-radius:.7rem;background:var(--ink);max-height:48vh}
 #pairNote{color:var(--gold)}
+header .soundBtn{padding:.35rem .7rem;min-height:2.1rem;font-size:.88rem;white-space:nowrap}
+header .playing{color:var(--gold);border-color:var(--gold)}
+.music h2{margin-top:.7rem;overflow-wrap:anywhere}
+.music .controls{display:flex;gap:.6rem;margin-bottom:1rem}
+.music .controls button{flex:1}
+.music label{display:block}
+.music input[type=range]{width:100%;margin:.3rem 0;padding:0;accent-color:var(--teal)}
+.music small{display:block;margin-top:.7rem}
+#playlist{display:grid;gap:.35rem;max-height:24vh;overflow:auto;margin-top:1rem}
+#playlist button{text-align:left;overflow-wrap:anywhere;font-size:.9rem}
+.host .soundBtn{font-size:19px;min-height:32px;padding:4px 9px}
+.tv header{flex-wrap:wrap}
