@@ -1,3 +1,4 @@
+import {connectCloud} from './cloud.js?v=15';
 import {setupMusic} from './music.js?v=14';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
@@ -13,6 +14,19 @@ const phoneOrigin=location.hostname==='127.0.0.1'&&/^https:\/\/[a-z0-9-]+\.trycl
 const pageUrl=()=>(phoneOrigin||location.origin)+location.pathname+'?v=12'+(phoneOrigin||lan&&location.protocol==='https:'?'&direct=1':relay?'&relay='+encodeURIComponent(relay):'');
 const rtc=!lan;
 let k=query.get('k'),room=query.get('r'),host=!!room;
+let cloud=rtc&&!room,cloudStatus='';
+const mode=query.get('mode');
+function report(state){
+ cloudStatus=state;
+ if(state==='replaced'){
+  modal('<h2>Открыта другая вкладка</h2><p>Игра продолжается там. Если нужна именно эта вкладка, верни управление.</p>'+btn('restart','Вернуть управление','gold'));
+ }
+ updateBar()
+}
+function chooseRole(){
+ status.textContent='Выбор устройства';
+ root.innerHTML='<section class="loading"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние игры</h1><p>Открой эту же ссылку на обоих устройствах. Выбери, что будет на этом экране.</p><div class="roles">'+btn('tv','Экран для игры',matchMedia('(pointer:coarse)').matches?'ghost':'gold')+btn('host','Пульт на телефоне',matchMedia('(pointer:coarse)').matches?'gold':'ghost')+'</div></section>';
+}
 const valid=x=>/^[A-Za-z0-9_-]{43}$/.test(x||'');
 const makeKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const readKey=x=>Uint8Array.from(atob(x.replaceAll('-','+').replaceAll('_','/')+'='),v=>v.charCodeAt(0));
@@ -69,6 +83,8 @@ function requiredMedia(){
  return [];
 }
 function pair(){
+ if(cloud)return '<section class="loading"><div class="tag">Экран для игры</div><h1>Ждём пульт</h1><p>Открой эту же ссылку на телефоне и выбери «Пульт на телефоне». Подключение произойдёт автоматически.</p><div class="roles">'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере','ghost')+btn('switch','Сменить режим','ghost')+'</div></section>';
+
  if(rtc){
   if(!tvLink)return '<section class="loading"><h2>Готовим QR-код…</h2></section>';
   return '<section id="pair"><div class="welcome"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние игры</h1><p>Подключи телефон и компьютер к одной сети Wi-Fi.</p><p><b>1.</b> Отсканируй QR-код телефоном и открой ссылку.</p><p><b>2.</b> Покажи ответный QR-код камере компьютера или вставь код вручную.</p><div class="pairBtns">'+btn('camera','Сканировать ответ','gold')+btn('paste','Вставить код','ghost')+btn('full','⛶','ghost')+'</div><p id="pairNote" role="status"></p></div><div class="scan">'+qrSvg(tvLink)+'<a id="hostLink" href="'+tvLink+'" target="_blank" rel="noopener noreferrer">Ссылка для телефона ↗</a>'+btn('desktop','Пульт на компьютере')+''+btn('copy','Скопировать ссылку')+'</div></section>'
@@ -82,6 +98,12 @@ async function keepAwake(){
  try{wake=await navigator.wakeLock.request('screen')}catch{}
 }
 function updateBar(){
+ if(cloud&&!connected){
+  status.classList.remove('ready');
+  status.textContent=cloudStatus==='replaced'?'Другая вкладка':cloudStatus==='network'?'Нет связи с сервисом':host?'Ждём экран':'Ждём пульт';
+  return
+ }
+
  if(rtc&&!connected){
   status.classList.remove('ready');
   status.textContent=paired||initialized?'Связь прервана':host?'Подключение к ТВ':'Ожидание пульта';
@@ -168,7 +190,7 @@ function receive(msg){
  if(msg.kind==='musicState'||msg.kind==='musicCmd'){music?.receive(msg);return}
  if(host){
   if(msg.kind==='request-state'){if(initialized)publish();return}
-  if(msg.kind==='seed'&&!hostTouched){
+  if(msg.kind==='seed'&&!hostTouched&&(!cloud||!initialized)){
    if(game.importState(msg.book))setState(game.snapshot());
    initialize();
   }else if(msg.kind==='ack'&&msg.sender===screenId){
@@ -199,7 +221,7 @@ function receive(msg){
 }
 function onStatus(ok){
  if(rtc){
-  if(!ok&&host&&initialized&&game.pause())setState(game.snapshot());
+  if(!ok&&host&&initialized&&game.pause()){setState(game.snapshot());if(cloud)publish()}
   if(ok&&pop.open)pop.close();
   if(ok&&!host){currentSender=null;currentSenderTime=0}
   if(ok&&host)$('hosttools').hidden=false;
@@ -213,7 +235,7 @@ function onStatus(ok){
 }
 function command(a,v){
  if(!host||!initialized||!s)return;
- if(rtc&&!connected){rtcError('lost');return}
+ if(rtc&&!connected){if(cloud){link.reconnect();notify('Нет связи с экраном. Баллы сохранены.')}else rtcError('lost');return}
  hostTouched=true;
  game.tick();
  game.execute(a,v);
@@ -236,6 +258,15 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('button[data-a]');
  if(!b||b.disabled)return;
  const a=b.dataset.a,v=b.dataset.v;
+ if(cloud&&['tv','host','switch'].includes(a)){
+  link?.close();
+  location.replace(location.pathname+location.search+'#k='+k+(a==='switch'?'':'&mode='+a));location.reload();return
+ }
+ if(cloud&&a==='pair'){
+  modal('<h2>Пульт игры</h2><p>Открой ссылку на телефоне. Новый пульт заменит прежний.</p>'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере')+btn('switch','Сменить режим'));return
+ }
+ if(cloud&&a==='resync'){link.reconnect();if(s)render(true);return}
+ if(cloud&&a==='refreshTV'){link.reconnect();if(initialized)publish(true);notify(connected?'Экран обновляется':'Восстанавливаем связь');return}
  if(a==='close'){pop.close();return}
  if(a==='full'){
   try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('Разверните окно браузера на весь экран')};return
@@ -247,7 +278,7 @@ document.addEventListener('click',async e=>{
   const child=window.open('about:blank','_blank','popup,width=470,height=840');
   if(!child){notify('Разреши всплывающие окна для пульта');return}
   if(pop.open)pop.close();
-  link?.close();room=makeKey();connected=false;
+  link?.close();cloud=false;room=makeKey();connected=false;
   link=desktopLink();
   child.location.replace(location.origin+location.pathname+'?play=rtc14#k='+k+'&r='+room+'&desk=1');
   return
@@ -277,7 +308,7 @@ document.addEventListener('click',async e=>{
  if(a==='newPair'&&!host){
   link.close();room=makeKey();
  try{sessionStorage.setItem('snow-room-v10'+(relay||''),room)}catch{}
-  tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
+  if(!cloud)tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
   connected=false;currentSender=null;currentSenderTime=0;lastScreen=0;displayCheck=null;displayedRev=-1;updateBar();
   link=connectLan({role:'tv',secret:room,onMessage:receive,onStatus});
   link.broadcast({kind:'seed',book:game.exportState()});
@@ -329,22 +360,30 @@ function desktopLink(){
 }
 async function start(){
  if(!valid(k)||host&&!valid(room)){splash(false);return}
+ if(cloud){
+  if(!['tv','host'].includes(mode)){chooseRole();return}
+  host=mode==='host';room='family-cloud';
+  tvLink=location.origin+location.pathname+'?play=family#k='+k+'&mode=host';
+ }
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
  music=setupMusic(host,msg=>link?.broadcast(msg),notify);
  if(!host){
-  game=create(d,'snow-evening:v1',rtc);
-  if(rtc)room=makeKey();else try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
-  tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
-  status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('resync','Обновить экран','ghost')+btn('pair','QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
+  game=create(d,'snow-evening:v1',rtc&&!cloud);
+  if(!cloud&&rtc)room=makeKey();else if(!cloud)try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
+  if(!cloud)tvLink=rtc?'':pageUrl()+'#k='+k+'&r='+room;
+  status.insertAdjacentHTML('beforebegin','<div id="tvtools" hidden>'+btn('resync','Обновить экран','ghost')+btn('pair',cloud?'Пульт':'QR-код','ghost')+btn('full','⛶','ghost','aria-label="На весь экран"')+'</div>');
   render()
  }else{
   game=create(d,'snow-evening:host:'+room);
   status.insertAdjacentHTML('beforebegin','<div id="hosttools">'+btn('refreshTV','Обновить ТВ','ghost','id="refreshTV"')+'</div>');
-  root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Подключаемся к игре. Оставьте страницу с QR-кодом открытой на большом экране.</p></section>';
+  root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Открой ту же ссылку на компьютере и выбери «Экран для игры».</p></section>';
  }
  updateBar();
- if(rtc){
+ if(cloud){
+  if(host)root.querySelector('section').insertAdjacentHTML('beforeend',btn('switch','Сменить режим','ghost'));
+  link=await connectCloud({host,secret:k,receive,onStatus,report});
+ }else if(rtc){
   if(host)$('hosttools').hidden=true;
   if(host&&query.get('desk')==='1')link=desktopLink();
   else if(!window.RTCPeerConnection){modal('<h2>Нужен браузер с WebRTC</h2><p>Открой ссылку в Chrome или Safari.</p>');return}

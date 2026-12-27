@@ -236,3 +236,7 @@ header .playing{color:var(--gold);border-color:var(--gold)}
 #playlist button{text-align:left;overflow-wrap:anywhere;font-size:.9rem}
 .host .soundBtn{font-size:19px;min-height:32px;padding:4px 9px}
 .tv header{flex-wrap:wrap}
+.roles{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
+.roles button{min-width:220px}
+.loading .tag{margin-bottom:1rem}
+@media(max-width:600px){.roles button{width:100%}.loading{margin:11vh auto}}
