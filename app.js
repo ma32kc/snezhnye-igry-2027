@@ -1,5 +1,5 @@
 import {connectCloud} from './cloud.js?v=17';
-import {setupMusic} from './music.js?v=19';
+import {setupMusic} from './music.js?v=20';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
 import {connectLan,decryptLanPack} from './vendor/lan.js';
@@ -366,7 +366,7 @@ async function start(){
  if(cloud){
   if(!['tv','host'].includes(mode)){chooseRole();return}
   host=mode==='host';room='family-cloud';
-  tvLink=location.origin+location.pathname+'?play=family19#k='+k+'&mode=host';
+  tvLink=location.origin+location.pathname+'?play=family20#k='+k+'&mode=host';
  }
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}

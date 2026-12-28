@@ -1,47 +1,75 @@
-export function makeQueue(random=Math.random){
- const bags=[[],[]],last=[-1,-1];
- let position=0;
- function draw(){
-  const group=position++%3===2?1:0,bag=bags[group];
-  if(!bag.length){
-   for(let i=group?16:0;i<(group?31:16);i++)bag.push(i);
-   for(let i=bag.length-1;i>0;i--){
-    const j=Math.floor(random()*(i+1));
-    [bag[i],bag[j]]=[bag[j],bag[i]];
-   }
-   const end=bag.length-1;
-   if(bag[end]===last[group])[bag[0],bag[end]]=[bag[end],bag[0]];
+export const count=31;
+export function makeQueue(random=Math.random,saved){
+ let ids=Array.from({length:count},(_,i)=>i),current=null,remaining=[];
+ function reset(){
+  remaining=ids.slice();
+  for(let i=count-1;i>0;i--){
+   const j=Math.floor(random()*(i+1));
+   [remaining[i],remaining[j]]=[remaining[j],remaining[i]];
   }
-  return last[group]=bag.pop();
+  current=remaining.shift();
  }
- const queue=Array.from({length:9},draw);
- return {peek:()=>queue.slice(),advance(){queue.shift();queue.push(draw())}};
+ if(Array.isArray(saved)&&saved.length<=count&&new Set(saved).size===saved.length&&saved.every(id=>ids.includes(id))){
+  [current=null,...remaining]=saved;
+ }else reset();
+ return {
+  peek:()=>current===null?[]:[current,...remaining],
+  advance(){current=remaining.shift()??null},
+  select(id){if(ids.includes(id)){remaining=remaining.filter(n=>n!==id);current=id}},
+  reset
+ };
 }
-
 export function setupMusic(host,send,notify,decryptFile){
- const player=host?null:new Audio(),queue=host?null:makeQueue();
+ const storage='snow-playlist-20';
+ let saved;
+ if(!host)try{saved=JSON.parse(sessionStorage.getItem(storage))}catch{}
+ const player=host?null:new Audio(),queue=host?null:makeQueue(Math.random,saved?.ids);
+ let resume=saved?.time||0;
+ function remember(){
+  try{sessionStorage.setItem(storage,JSON.stringify({ids:state.ids,time:loaded===state.ids[0]?player.currentTime:resume}))}catch{}
+ }
  let names=[],token=0,currentUrl='',loaded=-1,wantsPlay=false;
- let state={ids:queue?.peek()||[],volume:22,playing:false,blocked:false,loading:false,error:false};
+ let state={ready:!host,ids:queue?.peek()||[],volume:22,playing:false,blocked:false,loading:false,error:false};
  const panel=document.createElement('dialog'),button=document.createElement('button');
  button.className='ghost soundBtn';button.setAttribute('aria-label','Музыка');
  document.querySelector('#status').before(button);document.body.append(panel);
  panel.className='music';
- panel.innerHTML='<div class="tag">Семья · Семья · Новый год</div><h2></h2><p aria-live="polite"></p><div class="controls"><button class="gold" id="toggleMusic"></button><button id="skipTrack">Дальше →</button></div><label>Громкость <output></output><input type="range" min="0" max="100" aria-label="Громкость"></label><div class="tag">Дальше в очереди</div><ol id="playlist"></ol><button class="ghost" id="doneMusic">Готово</button>';
+ panel.innerHTML='<div class="tag">Случайный порядок · Без повторов</div><h2></h2><p aria-live="polite"></p><div class="controls"><button class="gold" id="toggleMusic"></button><button id="skipTrack">Дальше →</button></div><label>Громкость <output></output><input type="range" min="0" max="100" aria-label="Громкость"></label><div class="tag" id="trackCount">Все песни · 31</div><ol id="playlist"></ol><button class="ghost" id="doneMusic">Готово</button>';
  const find=q=>panel.querySelector(q);
  const title=id=>names[id]||(id==null?'Ждём экран…':id<16?'Семейный трек':'Новогодний трек');
+ const rows=Array.from({length:count},(_,id)=>{
+  const li=document.createElement('li'),row=document.createElement('button');
+  row.type='button';row.dataset.track=id;
+  row.onclick=()=>command('select',id);
+  li.append(row);find('#playlist').append(li);
+  return row;
+ });
+ let lastRows;
  function paint(){
+  const done=state.ready&&!state.ids.length;
   button.textContent=host?(state.playing?'♫':'♪'):state.blocked?'♪ Включить звук':state.playing?'♫ Музыка':'♪ Музыка';
   button.classList.toggle('playing',state.playing);
-  find('h2').textContent=title(state.ids[0]);
-  find('p').textContent=state.blocked?'Нажми «Включить звук» на экране игры.':state.error?'Трек не загрузился. Повтори или нажми «Дальше».':state.loading?'Загружаем музыку…':state.playing?'Играет на ТВ':'Музыка на паузе';
-  find('#toggleMusic').textContent=state.playing||state.loading?'Пауза':'Включить';
+  find('h2').textContent=done?'Все песни закончились':title(state.ids[0]);
+  find('p').textContent=done?'Выбери песню или перемешай все треки заново.':state.blocked?'Нажми «Включить звук» на экране игры.':state.error?'Трек не загрузился. Повтори или нажми «Дальше».':state.loading?'Загружаем музыку…':state.playing?'Играет на ТВ':'Музыка на паузе';
+  find('#skipTrack').disabled=!state.ready||done;
+  find('#toggleMusic').disabled=!state.ready;
+  find('#toggleMusic').textContent=done?'Перемешать заново':state.playing||state.loading?'Пауза':'Включить';
   find('output').textContent=state.volume+'%';
   find('[type=range]').value=state.volume;
-  find('#playlist').replaceChildren(...state.ids.slice(1).map(id=>{
-   const li=document.createElement('li'),label=document.createElement('b');
-   label.textContent=id<16?'Семья':'Новый год';
-   li.append(label,document.createTextNode(title(id)));return li;
-  }));
+  find('#trackCount').textContent='Все песни · '+count+(state.ready?'   /   В очереди · '+Math.max(0,state.ids.length-1):'');
+  const key=JSON.stringify([names.length,state.ready,state.ids]);
+  if(key===lastRows)return;
+  lastRows=key;
+  rows.forEach((row,id)=>{
+   const pos=state.ids.indexOf(id);
+   row.disabled=!state.ready;
+   row.className=pos===0?'gold':'ghost';
+   row.setAttribute('aria-current',String(pos===0));
+   row.textContent=(id+1)+'. '+title(id);
+   const badge=document.createElement('span');
+   badge.textContent=!state.ready?'':pos===0?'♫ Сейчас':pos<0?'✓ Прошла':pos===1?'Дальше':'▶';
+   row.append(badge);
+  });
  }
  function sync(){
   if(!host)send({kind:'musicState',state:{...state}});
@@ -57,6 +85,7 @@ export function setupMusic(host,send,notify,decryptFile){
   return cache.get(id);
  }
  async function play(){
+  if(!state.ids.length)return;
   const revision=++token,id=state.ids[0];
   wantsPlay=true;state.error=state.blocked=false;state.loading=true;sync();
   try{
@@ -65,12 +94,13 @@ export function setupMusic(host,send,notify,decryptFile){
     if(revision!==token)return;
     const previous=currentUrl;
     currentUrl=URL.createObjectURL(blob);player.src=currentUrl;loaded=id;
+    if(resume>0){player.currentTime=resume;resume=0}
     if(previous)URL.revokeObjectURL(previous);
    }
    await player.play();
    if(revision!==token)return;
    state.playing=true;state.loading=false;sync();
-   fetchTrack(state.ids[1]);
+   if(state.ids.length>1)fetchTrack(state.ids[1]);
   }catch(e){
    if(revision!==token)return;
    state.loading=state.playing=false;
@@ -82,9 +112,18 @@ export function setupMusic(host,send,notify,decryptFile){
  function command(action,value){
   if(host){send({kind:'musicCmd',action,value});return}
   if(action==='play')return play();
-  if(action==='next'){
-   player.pause();state.playing=false;
-   queue.advance();state.ids=queue.peek();
+  if(action==='next'||action==='select'||action==='restart'){
+   if(action==='select'&&(!Number.isInteger(value)||value<0||value>=count))return;
+   if(action==='restart'&&state.ids.length)return;
+   token++;player.pause();resume=0;
+   state.playing=state.loading=state.error=state.blocked=false;
+   if(action==='select')queue.select(value);
+   else if(action==='restart')queue.reset();
+   else queue.advance();
+   state.ids=queue.peek();
+   if(loaded===state.ids[0])player.currentTime=0;
+   remember();
+   if(!state.ids.length){wantsPlay=false;cache.clear();sync();return}
    for(const id of cache.keys())if(!state.ids.slice(0,2).includes(id))cache.delete(id);
    return play();
   }
@@ -102,13 +141,16 @@ export function setupMusic(host,send,notify,decryptFile){
   panel.showModal();command('status');
  };
  find('#doneMusic').onclick=()=>panel.close();
- find('#toggleMusic').onclick=()=>command(state.playing||state.loading?'pause':'play');
+ find('#toggleMusic').onclick=()=>command(!state.ids.length?'restart':state.playing||state.loading?'pause':'play');
  find('#skipTrack').onclick=()=>command('next');
  find('[type=range]').oninput=e=>command('volume',+e.target.value);
  decryptFile('./mix/list.bin').then(data=>{names=JSON.parse(new TextDecoder().decode(data));paint()}).catch(()=>{});
  if(!host){
   player.volume=state.volume/100;
-  player.onended=()=>command('next');
+  player.onended=()=>{if(player.ended&&loaded===state.ids[0])command('next')};
+  player.ontimeupdate=()=>{if(!player.ended&&loaded===state.ids[0])remember()};
+  window.addEventListener('pagehide',remember);
+  remember();
   document.addEventListener('click',e=>{
    if(wantsPlay&&state.blocked&&!e.target.closest('.soundBtn,.music'))play();
   },true);

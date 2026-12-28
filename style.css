@@ -242,5 +242,7 @@ header .playing{color:var(--gold);border-color:var(--gold)}
 @media(max-width:600px){.roles button{width:100%}.loading{margin:11vh auto}}
 
 .music #playlist{padding:0;list-style:none;max-height:30vh;margin:.6rem 0 0}
-.music #playlist li{display:grid;grid-template-columns:6rem 1fr;gap:.45rem;padding:.55rem 0;border-top:1px solid var(--line);font-size:.92rem}
-.music #playlist b{color:var(--teal)}
+.music #playlist li{margin:0;padding:0}
+.music #playlist button{display:flex;align-items:center;justify-content:space-between;gap:.65rem;width:100%;min-height:44px;padding:.65rem;color:var(--ink)}
+.music #playlist span{font-size:.76rem;white-space:nowrap;color:var(--teal)}
+.music #playlist{max-height:36vh;overscroll-behavior:contain}
