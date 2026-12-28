@@ -1,4 +1,4 @@
-import {connectCloud} from './cloud.js?v=16';
+import {connectCloud} from './cloud.js?v=17';
 import {setupMusic} from './music.js?v=14';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
@@ -85,7 +85,7 @@ function requiredMedia(){
  return [];
 }
 function pair(){
- if(cloud)return '<section class="loading"><div class="tag">Экран для игры</div><h1>Ждём пульт</h1><p>Открой ссылку на телефоне и выбери «Пульт на телефоне». Подключение автоматическое, без кодов.</p><div class="roles">'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере','ghost')+btn('switch','Сменить режим','ghost')+'</div></section>';
+ if(cloud)return '<section id="pair"><div class="welcome"><div class="tag">Семейный вечер · 2027</div><h1>Новогодние игры</h1><p>Наведи камеру телефона на QR-код и открой пульт. На этом экране останется игра.</p><div class="pairBtns">'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере','ghost')+btn('switch','Сменить режим','ghost')+'</div></div><div class="scan">'+qrSvg(tvLink)+'</div></section>';
 
  if(rtc){
   if(!tvLink)return '<section class="loading"><h2>Готовим QR-код…</h2></section>';
@@ -102,7 +102,7 @@ async function keepAwake(){
 function updateBar(){
  if(cloud&&!connected){
   status.classList.remove('ready');
-  status.textContent=cloudStatus==='replaced'?'Другая вкладка':cloudStatus==='network'?'Пробуем резервную связь…':host?'Ждём экран':'Ждём пульт';
+  status.textContent=cloudStatus==='replaced'?'Другая вкладка':cloudStatus==='rules'?'Проверь правила Firebase':cloudStatus==='auth'?'Включи анонимный вход':cloudStatus==='network'?'Подключаемся к Firebase…':host?'Ждём экран':'Ждём пульт';
   return
  }
 
@@ -115,7 +115,7 @@ function updateBar(){
  const fresh=connected&&(host?Date.now()-lastAck<7000:Date.now()-lastScreen<7000);
  const caughtUp=ackRev>=(s?.rev??0)||Date.now()-changedAt<2200;
  status.textContent=host?(fresh&&caughtUp?'ТВ на связи':initialized?'Обновляем ТВ…':'Ищем телевизор…'):(fresh?'Пульт подключён':paired?(connected?'Синхронизация…':'Восстанавливаем связь с пультом…'):'Ожидание пульта…');
- if(cloudStatus==='backup'&&fresh&&(!host||caughtUp))status.textContent=host?'ТВ на связи · резерв':'Пульт подключён · резерв';
+
  status.classList.toggle('ready',fresh&&(!host||caughtUp))
 }
 function render(reset=false){
@@ -266,7 +266,7 @@ document.addEventListener('click',async e=>{
   location.replace(location.pathname+location.search+'#k='+k+(a==='switch'?'':'&mode='+a));location.reload();return
  }
  if(cloud&&a==='pair'){
-  modal('<h2>Пульт игры</h2><p>Открой ссылку на телефоне. Новый пульт заменит прежний.</p>'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере')+btn('switch','Сменить режим'));return
+  modal('<h2>Пульт игры</h2><p>Отсканируй QR-код телефоном. Новый пульт заменит прежний.</p><div id="pair" style="display:block;width:min(32vh,100%);margin:auto;height:auto;min-height:0;padding:0">'+qrSvg(tvLink)+'</div>'+btn('copy','Скопировать ссылку на пульт','gold')+btn('desktop','Пульт на компьютере')+btn('switch','Сменить режим'));return
  }
  if(cloud&&a==='resync'){link.reconnect();if(s)render(true);return}
  if(cloud&&a==='refreshTV'){link.reconnect();if(initialized)publish(true);notify(connected?'Экран обновляется':'Восстанавливаем связь');return}
@@ -366,7 +366,7 @@ async function start(){
  if(cloud){
   if(!['tv','host'].includes(mode)){chooseRole();return}
   host=mode==='host';room='family-cloud';
-  tvLink=location.origin+location.pathname+'?play=family16#k='+k+'&mode=host';
+  tvLink=location.origin+location.pathname+'?play=family17#k='+k+'&mode=host';
  }
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
@@ -380,11 +380,11 @@ async function start(){
  }else{
   game=create(d,'snow-evening:host:'+room);
   status.insertAdjacentHTML('beforebegin','<div id="hosttools">'+btn('refreshTV','Обновить ТВ','ghost','id="refreshTV"')+'</div>');
-  root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Открой ту же ссылку на компьютере и выбери «Экран для игры».</p></section>';
+  root.innerHTML='<section class="loading"><h1>Пульт Насти</h1><p>Оставь игру открытой на телевизоре или компьютере.</p></section>';
  }
  updateBar();
  if(cloud){
-  if(host)root.querySelector('section').insertAdjacentHTML('beforeend','<p hidden id="networkHelp">Основной сервис недоступен. Если связь не появится, переключи телефон с Wi-Fi на мобильный интернет или обратно. Оставь экран игры открытым.</p>'+btn('restart','Переподключиться','gold')+btn('switch','Сменить режим','ghost'));
+  if(host)root.querySelector('section').insertAdjacentHTML('beforeend','<p hidden id="networkHelp">Ждём соединения с Firebase. Если связь не появится, переключи телефон с Wi-Fi на мобильный интернет или обратно. Оставь экран игры открытым.</p>'+btn('restart','Переподключиться','gold')+btn('switch','Сменить режим','ghost'));
   link=await connectCloud({host,secret:k,receive,onStatus,report});
  }else if(rtc){
   if(host)$('hosttools').hidden=true;

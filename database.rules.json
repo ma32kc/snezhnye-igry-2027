@@ -1,0 +1,18 @@
+{
+  "rules": {
+    "snowV1": {
+      "$room": {
+        "$role": {
+          ".read": "auth != null && $room.matches(/^[a-f0-9]{64}$/) && ($role == 'tv' || $role == 'host')",
+          ".write": "auth != null && $room.matches(/^[a-f0-9]{64}$/) && ($role == 'tv' || $role == 'host') && newData.exists()",
+          ".validate": "newData.hasChildren(['client','seq','packet','ts'])",
+          "client": {".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{24}$/)"},
+          "seq": {".validate": "newData.isNumber() && newData.val() > 0"},
+          "ts": {".validate": "newData.val() == now"},
+          "packet": {".validate": "newData.isString() && newData.val().length <= 131072"},
+          "$other": {".validate": false}
+        }
+      }
+    }
+  }
+}
