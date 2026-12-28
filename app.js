@@ -1,5 +1,5 @@
 import {connectCloud} from './cloud.js?v=17';
-import {setupMusic} from './music.js?v=14';
+import {setupMusic} from './music.js?v=19';
 let music;
 import {direct,qr as qrSvg,scan} from './rtc.js?v=12';
 import {connectLan,decryptLanPack} from './vendor/lan.js';
@@ -52,8 +52,8 @@ function splash(error){
  }
 }
 let assetKey;const assets=new Map();let loadingCard='';
-async function decryptFile(path){
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),9000);
+async function decryptFile(path,deadline=9000){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),deadline);
  try{
  const raw=await fetch(path,{signal:controller.signal});
  if(!raw.ok)throw Error('pack');
@@ -366,11 +366,11 @@ async function start(){
  if(cloud){
   if(!['tv','host'].includes(mode)){chooseRole();return}
   host=mode==='host';room='family-cloud';
-  tvLink=location.origin+location.pathname+'?play=family17#k='+k+'&mode=host';
+  tvLink=location.origin+location.pathname+'?play=family19#k='+k+'&mode=host';
  }
  document.body.classList.add(host?'host':'tv');
  try{d=await load()}catch{splash(true);return}
- music=setupMusic(host,msg=>link?.broadcast(msg),notify);
+ music=setupMusic(host,msg=>link?.broadcast(msg),notify,decryptFile);
  if(!host){
   game=create(d,'snow-evening:v1',rtc&&!cloud);
   if(!cloud&&rtc)room=makeKey();else if(!cloud)try{const storageKey='snow-room-v10'+(relay||'');room=sessionStorage.getItem(storageKey);if(!valid(room)){room=makeKey();sessionStorage.setItem(storageKey,room)}}catch{room=makeKey()}
